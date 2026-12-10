@@ -1578,7 +1578,7 @@ func (l *labWindow) togglePlayback(c *ui.Context) {
 func (l *labWindow) compilerTabView() {
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
 		ui.Text("Inspect compiler output").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-		ui.Text("Use escape analysis to see which values move to the heap and which functions Go can inline, view assembly, or enter a function name to inspect SSA.").
+		ui.Text("Use escape analysis to see which values move to the heap and which functions Go can inline. View assembly for generated instructions, or enter a function name to inspect SSA. Results depend on your Go version and build flags.").
 			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
 
 		ui.Row().Style(s.Of(s.Gap(8), s.Wrap(true), s.Align(s.Center))).Children(func() {
@@ -1605,6 +1605,20 @@ func (l *labWindow) compilerTabView() {
 				}
 				return "Run a compiler tool to inspect its output."
 			}).Style(s.Of(s.Font("monospace"), s.FontSize(11))).Selectable()
+		})
+
+		ui.Dynamic(func() {
+			r := l.report.Get()
+			if r == nil {
+				return
+			}
+			ssaHTML := r.Artifacts["ssa.html"]
+			if len(ssaHTML) == 0 {
+				return
+			}
+			l.compactActionButton("Download compiler SSA document", iconDownload, func() {
+				l.saveArtifact("ssa.html", ssaHTML)
+			})
 		})
 	})
 }
@@ -1672,7 +1686,7 @@ func (l *labWindow) learnTabView() {
 func (l *labWindow) compareTabView() {
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
 		ui.Text("Compare experiment results").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-		ui.Text("Run an experiment twice or import a second report to compare durations and goroutine counts.").
+		ui.Text("Run an experiment twice or import a second report to compare durations and goroutine counts. Change the processor count to test parallelism. Timing includes instrumentation overhead, and waiting time sums across goroutines. These results are not a controlled benchmark.").
 			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
 
 		ui.Dynamic(func() {
@@ -1684,8 +1698,10 @@ func (l *labWindow) compareTabView() {
 			rows := [][3]string{
 				{"Wall time", fmt.Sprintf("%.1f ms", prev.DurationMS), fmt.Sprintf("%.1f ms", cur.DurationMS)},
 				{"Trace duration", formatNS(traceDuration(prev.Trace)), formatNS(traceDuration(cur.Trace))},
-				{"Goroutines", fmt.Sprintf("%d", traceGoroutines(prev.Trace)), fmt.Sprintf("%d", traceGoroutines(cur.Trace))},
+				{"Goroutines", traceGoroutinesOrNA(prev.Trace), traceGoroutinesOrNA(cur.Trace)},
 				{"Waiting sum", formatNS(waitingTimeNS(prev.Trace)), formatNS(waitingTimeNS(cur.Trace))},
+				{"Allocations", statOrNA(prev.Stats, "allocObjects"), statOrNA(cur.Stats, "allocObjects")},
+				{"GC cycles", statOrNA(prev.Stats, "gcCycles"), statOrNA(cur.Stats, "gcCycles")},
 			}
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(colorCardBorder))).Children(func() {
 				ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Background(colorBannerBg))).Children(func() {
@@ -1706,11 +1722,54 @@ func (l *labWindow) compareTabView() {
 		ui.Row().Style(s.Of(s.Gap(8), s.Wrap(true))).Children(func() {
 			for _, p := range []int{1, 2, 4, 8} {
 				procs := p
-				l.compactActionButton(fmt.Sprintf("Run with P=%d", procs), iconPlay, func() {
-					l.procsLabel.Set(strconv.Itoa(procs))
-					l.runExperiment(ui.Current(), map[string]string{"gomaxprocs": strconv.Itoa(procs)})
-				})
+				ui.ButtonBase().Label(fmt.Sprintf("Run with P=%d", procs)).
+					Disabled(l.busy).
+					OnClick(func() {
+						l.procsLabel.Set(strconv.Itoa(procs))
+						l.runExperiment(ui.Current(), map[string]string{"gomaxprocs": strconv.Itoa(procs)})
+					}).
+					Style(s.Of(
+						s.Padding(6, 12), s.Radius(6), s.Gap(6),
+						s.Background(colorBannerBtnBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+						s.Hover(s.Background(colorNavHover)),
+					)).
+					Children(func() {
+						ui.Icon(iconPlay).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(colorNavText)))
+						ui.Textf("Run with P=%d", procs).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+					})
 			}
+		})
+
+		ui.Text("Session captures").Style(s.Of(s.Padding(6, 0, 0, 0), s.FontSize(14), s.FontWeight(s.Semibold)))
+		ui.Dynamic(func() {
+			runs := l.runs.Get()
+			if len(runs) == 0 {
+				ui.Text("No captures in this session yet.").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				return
+			}
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
+				for idx, run := range runs {
+					item := run
+					status := "completed"
+					if item.report.Error != "" {
+						status = "failed"
+					}
+					ui.ButtonBase().Label(fmt.Sprintf("#%d · %s", idx+1, item.report.Mode)).
+						OnClick(func() {
+							l.applyReport(item.report)
+						}).
+						Style(s.Of(
+							s.Width(s.Fill), s.Padding(8, 12), s.Radius(8), s.Gap(8), s.Align(s.Center),
+							s.Background(colorMainBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+							s.Hover(s.Background(colorNavHover)),
+						)).
+						Children(func() {
+							ui.Icon(iconActivity).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(colorBrandBlue)))
+							ui.Textf("#%d · %s", idx+1, item.report.Mode).Style(s.Of(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium)))
+							ui.Textf("%.1f ms · %s", item.report.DurationMS, status).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+						})
+				}
+			})
 		})
 	})
 }
@@ -1722,11 +1781,22 @@ func traceDuration(t *analysis.Trace) int64 {
 	return t.Duration
 }
 
-func traceGoroutines(t *analysis.Trace) int {
+func traceGoroutinesOrNA(t *analysis.Trace) string {
 	if t == nil {
-		return 0
+		return "n/a"
 	}
-	return len(t.Goroutines)
+	return fmt.Sprintf("%d", len(t.Goroutines))
+}
+
+func statOrNA(stats map[string]any, key string) string {
+	if stats == nil {
+		return "n/a"
+	}
+	v, ok := stats[key]
+	if !ok || v == nil {
+		return "n/a"
+	}
+	return statString(v)
 }
 
 func (l *labWindow) repositoryTabView() {
@@ -1746,28 +1816,101 @@ func (l *labWindow) repositoryTabView() {
 	})
 }
 
+type requestAnnotation struct {
+	process string
+	index   int
+	event   *analysis.Event
+}
+
 func (l *labWindow) distributedTabView() {
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
 		ui.Text("Compare traces across processes").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-		ui.Text("Import one trace or report per process to correlate runtime/trace.Log request annotations.").
+		ui.Text("Import one trace or report per process. Matching runtime/trace.Log(ctx, \"request\", requestID) annotations link events with the same request ID. Select a process capture to inspect its timeline. Add these annotations in your code before recording. The viewer does not align clocks across processes.").
 			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
 		l.compactActionButton("Add process capture", iconPlus, func() { l.importDistributed(ui.Current()) })
 		ui.Dynamic(func() {
 			procs := l.distributed.Get()
-			for _, proc := range procs {
-				item := proc
-				evCount := 0
-				if item.report.Trace != nil {
-					evCount = len(item.report.Trace.Events)
+			if len(procs) > 0 {
+				ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
+					for _, proc := range procs {
+						item := proc
+						evCount := 0
+						if item.report.Trace != nil {
+							evCount = len(item.report.Trace.Events)
+						}
+						ui.Row().Style(s.Of(
+							s.Width(s.Fill), s.Padding(8, 12), s.Radius(8), s.Gap(10),
+							s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Align(s.Center),
+						)).Children(func() {
+							ui.Icon(iconFileCode2).Style(s.Of(s.Width(16), s.Height(16), s.TextColor(colorNavText)))
+							ui.Text(item.name).Style(s.Of(s.Grow(1), s.FontSize(13)))
+							ui.Textf("%d events", evCount).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+							ui.ButtonBase().Label("Open "+item.name+" capture").
+								OnClick(func() {
+									l.applyReport(item.report)
+									l.activeView.Set(viewTimeline)
+								}).
+								Style(s.Of(s.Width(28), s.Height(28), s.Radius(6), s.Hover(s.Background(colorNavHover)))).
+								Children(func() {
+									ui.Icon(iconArrowUpRight).Style(s.Of(s.Width(15), s.Height(15), s.TextColor(colorNavText)))
+								})
+						})
+					}
+				})
+			}
+
+			// Collect request annotations across process captures in deterministic order.
+			var anns []requestAnnotation
+			var reqIDs []string
+			seenIDs := map[string]bool{}
+			for idx, proc := range procs {
+				if proc.report == nil || proc.report.Trace == nil {
+					continue
 				}
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Radius(8), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Align(s.Center))).Children(func() {
-					ui.Icon(iconFileCode2).Style(s.Of(s.Width(16), s.Height(16)))
-					ui.Text(item.name).Style(s.Of(s.Grow(1), s.FontSize(13)))
-					ui.Textf("%d events", evCount).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
-					ui.Button("Open").OnClick(func() {
-						_ = l.load(item.name, item.report)
-						l.activeView.Set(viewTimeline)
-					})
+				for i := range proc.report.Trace.Events {
+					ev := &proc.report.Trace.Events[i]
+					if ev.Category == "request" {
+						anns = append(anns, requestAnnotation{process: proc.name, index: idx, event: ev})
+						if !seenIDs[ev.Message] {
+							seenIDs[ev.Message] = true
+							reqIDs = append(reqIDs, ev.Message)
+						}
+					}
+				}
+			}
+
+			for _, id := range reqIDs {
+				reqID := id
+				ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(12), s.Radius(8), s.Gap(8),
+					s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+				)).Children(func() {
+					ui.Text("Request " + reqID).Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
+					for _, a := range anns {
+						if a.event.Message != reqID {
+							continue
+						}
+						ann := a
+						targetReport := procs[ann.index].report
+						label := fmt.Sprintf("%s G%d at %s", ann.process, ann.event.G, formatNS(ann.event.Time))
+						ui.ButtonBase().Label(label).
+							OnClick(func() {
+								l.applyReport(targetReport)
+								l.selectEvent(ann.event)
+							}).
+							Style(s.Of(
+								s.Width(s.Fill), s.Padding(6, 10), s.Radius(6), s.Gap(8), s.Align(s.Center),
+								s.Background(colorBannerBg), s.Hover(s.Background(colorNavHover)),
+							)).
+							Children(func() {
+								ui.Text(ann.process).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+								ui.Icon(iconArrowRight).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+								ui.Textf("G%d at %s", ann.event.G, formatNS(ann.event.Time)).
+									Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+							})
+					}
+					ui.Text("Correlation by application-provided ID. Temporal order and causality across processes are not inferred.").
+						Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
 				})
 			}
 		})

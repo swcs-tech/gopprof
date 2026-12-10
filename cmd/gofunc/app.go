@@ -440,30 +440,14 @@ func (l *labWindow) clearCapture() {
 	l.timelineZoom.Set(1)
 }
 
-// load replaces the window's capture and opens the Workspace view.
-func (l *labWindow) load(name string, r *experiment.Report) error {
+// applyReport sets r as the active report while moving the prior report to previousReport.
+func (l *labWindow) applyReport(r *experiment.Report) {
 	if r == nil {
-		return errors.New("empty capture")
-	}
-	if r.Trace == nil && len(r.Profiles) == 0 && r.Mode == "profile" {
-		return errors.New("this capture has no trace: capture with -mode trace")
-	}
-	if r.Trace != nil {
-		hasIntervals := false
-		for _, g := range r.Trace.Goroutines {
-			if g != nil && len(g.Segments) > 0 {
-				hasIntervals = true
-				break
-			}
-		}
-		if !hasIntervals {
-			return errors.New("trace has no goroutine intervals")
-		}
+		return
 	}
 	if prev := l.report.Peek(); prev != nil {
 		l.previousReport.Set(prev)
 	}
-	l.name.Set(name)
 	l.report.Set(r)
 	l.trace.Set(r.Trace)
 	l.chosenEvent.Set(nil)
@@ -496,6 +480,30 @@ func (l *labWindow) load(name string, r *experiment.Report) error {
 	if r.Source != "" {
 		l.setSource(r.Source)
 	}
+}
+
+// load replaces the window's capture and opens the Workspace view.
+func (l *labWindow) load(name string, r *experiment.Report) error {
+	if r == nil {
+		return errors.New("empty capture")
+	}
+	if r.Trace == nil && len(r.Profiles) == 0 && r.Mode == "profile" {
+		return errors.New("this capture has no trace: capture with -mode trace")
+	}
+	if r.Trace != nil {
+		hasIntervals := false
+		for _, g := range r.Trace.Goroutines {
+			if g != nil && len(g.Segments) > 0 {
+				hasIntervals = true
+				break
+			}
+		}
+		if !hasIntervals {
+			return errors.New("trace has no goroutine intervals")
+		}
+	}
+	l.name.Set(name)
+	l.applyReport(r)
 	l.page.Set(pageWorkspace)
 	switch {
 	case r.Trace != nil:

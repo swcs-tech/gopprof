@@ -355,3 +355,123 @@ func TestLabWindowToolsTabAndEvidence(t *testing.T) {
 		t.Errorf("effects that read no signal: %v", e)
 	}
 }
+
+func TestLabWindowCompilerCompareAndDistributed(t *testing.T) {
+	l := newLabWindow()
+	tt := ui.NewTester(l.view, 1360, 840)
+
+	// Load two reports so Compare and Session captures populate.
+	r1 := &experiment.Report{
+		Schema:     1,
+		Mode:       "trace",
+		DurationMS: 42.5,
+		Trace:      testTrace(),
+		Stats:      map[string]any{"allocObjects": 120, "gcCycles": 2},
+		Artifacts:  map[string][]byte{"ssa.html": []byte("<html>ssa</html>")},
+	}
+	r2 := &experiment.Report{
+		Schema:     1,
+		Mode:       "trace",
+		DurationMS: 21.0,
+		Trace:      testTrace(),
+		Stats:      map[string]any{"allocObjects": 64, "gcCycles": 1},
+	}
+	if err := l.load("run-1", r1); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.load("run-2", r2); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Compare tab
+	l.activeView.Set(viewCompare)
+	for _, want := range []string{
+		"Compare experiment results",
+		"Allocations",
+		"120",
+		"64",
+		"GC cycles",
+		"Session captures",
+		"#1 · trace",
+		"#2 · trace",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Compare view: %q", want, tt.Texts())
+		}
+	}
+	tt.Frame()
+	if r, ok := tt.Find("#1 · trace"); ok {
+		tt.Scroll(ui.Point{X: r.X + 40, Y: 350}, 0, 500)
+	}
+	if err := tt.Click("#1 · trace"); err != nil {
+		t.Fatal(err)
+	}
+	if l.report.Peek() != r1 || l.previousReport.Peek() != r2 {
+		t.Fatalf("expected clicking Session captures entry to switch report cleanly")
+	}
+
+	// 2. Compiler tab with ssa.html artifact
+	l.activeView.Set(viewCompiler)
+	if !tt.HasText("Download compiler SSA document") {
+		t.Fatalf("expected Download compiler SSA document button: %q", tt.Texts())
+	}
+
+	// 3. Distributed tab with request correlation annotations
+	l.activeView.Set(viewDistributed)
+	trA := &analysis.Trace{
+		Duration: 50000,
+		Events: []analysis.Event{
+			{ID: 0, Time: 5000, Kind: "Log", G: 3, P: 0, M: 0, Category: "request", Message: "req-42", Detail: "request=req-42"},
+		},
+		Goroutines: []*analysis.Goroutine{
+			{ID: 3, Name: "main.handler", Segments: []analysis.Segment{{Start: 0, End: 50000, State: "Running", Event: 0, P: 0, M: 0}}},
+		},
+	}
+	trB := &analysis.Trace{
+		Duration: 50000,
+		Events: []analysis.Event{
+			{ID: 0, Time: 15000, Kind: "Log", G: 7, P: 1, M: 1, Category: "request", Message: "req-42", Explanation: "Node B handling req-42", Detail: "node-b request=req-42"},
+		},
+		Goroutines: []*analysis.Goroutine{
+			{ID: 7, Name: "main.rpc", Segments: []analysis.Segment{{Start: 0, End: 50000, State: "Running", Event: 0, P: 1, M: 1}}},
+		},
+	}
+	repA := &experiment.Report{Schema: 1, Mode: "trace", Trace: trA}
+	repB := &experiment.Report{Schema: 1, Mode: "trace", Trace: trB}
+	l.distributed.Set([]distributedCapture{
+		{id: 1, name: "node-a.trace", report: repA},
+		{id: 2, name: "node-b.trace", report: repB},
+	})
+
+	for _, want := range []string{
+		"node-a.trace",
+		"node-b.trace",
+		"Request req-42",
+		"G3 at 5.0 µs",
+		"G7 at 15.0 µs",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Distributed view: %q", want, tt.Texts())
+		}
+	}
+	tt.Frame()
+	if r, ok := tt.Find("node-b.trace G7 at 15.0 µs"); ok {
+		tt.Scroll(ui.Point{X: r.X + 40, Y: 350}, 0, 500)
+	}
+	if err := tt.Click("node-b.trace G7 at 15.0 µs"); err != nil {
+		t.Fatal(err)
+	}
+	if l.report.Peek() != repB || l.chosenEvent.Peek() == nil || l.chosenEvent.Peek().G != 7 {
+		t.Fatalf("expected clicking request annotation to select node-b event G7")
+	}
+	if !tt.HasText("Event details") || !tt.HasText("Node B handling req-42") {
+		t.Fatalf("expected Event details inspector for selected annotation: %q", tt.Texts())
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once outside a binding at %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("effects that read no signal: %v", e)
+	}
+}
