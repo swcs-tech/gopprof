@@ -1,0 +1,1335 @@
+[
+  {
+    "id": "goroutines",
+    "title": "Goroutines",
+    "category": "Foundations",
+    "description": "Starting work does not join it. Observe creation, runnable time, execution, and completion.",
+    "question": "Does main wait for goroutines automatically?",
+    "answer": "No. Returning from main ends the process; explicitly join work you own.",
+    "diagram": "main → worker → done",
+    "prerequisites": [
+      "goroutines"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tdone := make(chan struct{})\n\tgo func() { defer close(done); fmt.Println(\"worker finished\") }()\n\t<-done\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tdone := make(chan struct{})\n\tgo func() { defer close(done); fmt.Println(\"worker finished\") }()\n\t<-done\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgo func() { time.Sleep(time.Duration(delayMS) * time.Millisecond); fmt.Println(\"worker finished\") }()\n\tfmt.Println(\"main returns without joining\")\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does main wait for goroutines automatically?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "waitgroup",
+    "title": "WaitGroup",
+    "category": "Foundations",
+    "description": "A counter joins a known set of tasks; it does not propagate errors.",
+    "question": "Where must Add happen?",
+    "answer": "Before starting work that Wait must account for. Go also provides WaitGroup.Go in supported toolchains.",
+    "diagram": "main → tasks → Wait",
+    "prerequisites": [
+      "goroutines"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func(i int) { defer wg.Done(); fmt.Println(i) }(i)\n\t}\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func(i int) { defer wg.Done(); fmt.Println(i) }(i)\n\t}\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\twg.Add(1)\n\tgo func() { fmt.Println(\"forgot Done\") }()\n\twg.Wait()\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Where must Add happen?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "mutex",
+    "title": "Mutex",
+    "category": "Foundations",
+    "description": "Mutual exclusion protects the whole read-modify-write operation.",
+    "question": "Does a plausible final count mean the code is race-free?",
+    "answer": "No. Exercise the program with the race detector; output alone does not establish synchronization.",
+    "diagram": "workers → mutex → counter",
+    "prerequisites": [
+      "goroutines"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.Mutex\n\tvar wg sync.WaitGroup\n\tcount := 0\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); mu.Lock(); count++; mu.Unlock() }()\n\t}\n\twg.Wait()\n\tfmt.Println(count)\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.Mutex\n\tvar wg sync.WaitGroup\n\tcount := 0\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); mu.Lock(); count++; mu.Unlock() }()\n\t}\n\twg.Wait()\n\tfmt.Println(count)\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\tcount := 0\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); count++ }()\n\t}\n\twg.Wait()\n\tfmt.Println(count)\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does a plausible final count mean the code is race-free?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "rwmutex",
+    "title": "RWMutex",
+    "category": "Foundations",
+    "description": "Readers share a lock; a writer requires exclusive access. Benchmark with a representative workload.",
+    "question": "Can a reader upgrade directly to a write lock?",
+    "answer": "No. Release the read lock and re-check state after acquiring the write lock.",
+    "diagram": "readers ⇄ shared | writer → exclusive",
+    "prerequisites": [
+      "mutex"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.RWMutex\n\tvar wg sync.WaitGroup\n\tvalue := 0\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func(i int) {\n\t\t\tdefer wg.Done()\n\t\t\tif i%3 == 0 {\n\t\t\t\tmu.Lock()\n\t\t\t\tvalue++\n\t\t\t\tmu.Unlock()\n\t\t\t} else {\n\t\t\t\tmu.RLock()\n\t\t\t\tfmt.Println(value)\n\t\t\t\tmu.RUnlock()\n\t\t\t}\n\t\t}(i)\n\t}\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.RWMutex\n\tvar wg sync.WaitGroup\n\tvalue := 0\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func(i int) {\n\t\t\tdefer wg.Done()\n\t\t\tif i%3 == 0 {\n\t\t\t\tmu.Lock()\n\t\t\t\tvalue++\n\t\t\t\tmu.Unlock()\n\t\t\t} else {\n\t\t\t\tmu.RLock()\n\t\t\t\tfmt.Println(value)\n\t\t\t\tmu.RUnlock()\n\t\t\t}\n\t\t}(i)\n\t}\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.RWMutex\n\tmu.RLock()\n\tfmt.Println(\"attempting an unsupported upgrade\")\n\tmu.Lock()\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Can a reader upgrade directly to a write lock?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "atomic",
+    "title": "Atomic Operations",
+    "category": "Foundations",
+    "description": "Typed atomic operations synchronize individual operations, not arbitrary multi-step invariants.",
+    "question": "Can Load followed by Store replace Add?",
+    "answer": "No. Each operation is atomic, but their composition can lose updates without triggering a data race.",
+    "diagram": "workers → atomic counter",
+    "prerequisites": [
+      "mutex"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"sync/atomic\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar n atomic.Int64\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); n.Add(1) }()\n\t}\n\twg.Wait()\n\tfmt.Println(n.Load())\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"sync/atomic\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar n atomic.Int64\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); n.Add(1) }()\n\t}\n\twg.Wait()\n\tfmt.Println(n.Load())\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"sync/atomic\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar n atomic.Int64\n\tvar wg sync.WaitGroup\n\tready := make(chan struct{})\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); old := n.Load(); <-ready; n.Store(old + 1) }()\n\t}\n\ttime.Sleep(20 * time.Millisecond)\n\tclose(ready)\n\twg.Wait()\n\tfmt.Println(\"non-atomic increment result\", n.Load())\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Can Load followed by Store replace Add?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "unbuffered",
+    "title": "Unbuffered Channels",
+    "category": "Channels",
+    "description": "A send and receive rendezvous. Either side may arrive first.",
+    "question": "What must happen before an unbuffered send completes?",
+    "answer": "A matching receive must participate. Scheduling order is not fixed.",
+    "diagram": "sender ⇄ receiver",
+    "prerequisites": [
+      "goroutines"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tch <- 42\n\tfmt.Println(<-ch)\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. What must happen before an unbuffered send completes?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "buffered",
+    "title": "Buffered Channels",
+    "category": "Channels",
+    "description": "Capacity permits queued values; a full buffer applies backpressure.",
+    "question": "What happens when capacity is exhausted?",
+    "answer": "A send blocks until a receiver frees space, unless cancellation or another select case proceeds.",
+    "diagram": "producer → buffer → consumer",
+    "prerequisites": [
+      "unbuffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tfor i := 0; i <= buffer; i++ {\n\t\tch <- i\n\t}\n\tfmt.Println(\"unreachable\")\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. What happens when capacity is exhausted?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "ownership",
+    "title": "Channel Ownership",
+    "category": "Channels",
+    "description": "Directional types restrict operations. Ownership and closing responsibility remain an API convention.",
+    "question": "Does <-chan establish a runtime owner?",
+    "answer": "No. It restricts operations in that typed view; the producer-closes rule is a design convention.",
+    "diagram": "producer owns close → receive-only consumer",
+    "prerequisites": [
+      "unbuffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tproducer := func() <-chan int {\n\t\tch := make(chan int)\n\t\tgo func() {\n\t\t\tdefer close(ch)\n\t\t\tselect {\n\t\t\tcase ch <- 42:\n\t\t\tcase <-ctx.Done():\n\t\t\t}\n\t\t}()\n\t\treturn ch\n\t}\n\tfor value := range producer() {\n\t\tfmt.Println(value)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tproducer := func() <-chan int {\n\t\tch := make(chan int)\n\t\tgo func() {\n\t\t\tdefer close(ch)\n\t\t\tselect {\n\t\t\tcase ch <- 42:\n\t\t\tcase <-ctx.Done():\n\t\t\t}\n\t\t}()\n\t\treturn ch\n\t}\n\tfor value := range producer() {\n\t\tfmt.Println(value)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tclose(ch)\n\tch <- 42\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does <-chan establish a runtime owner?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "closing",
+    "title": "Channel Closing",
+    "category": "Channels",
+    "description": "Close announces that no more values will be sent. Buffered values can still be received.",
+    "question": "When does a closed channel return the zero value with false?",
+    "answer": "After buffered values have been drained. Closing twice or sending after close panics.",
+    "diagram": "buffered value → close → drain → zero,false",
+    "prerequisites": [
+      "buffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, 1)\n\tch <- 42\n\tclose(ch)\n\tv, ok := <-ch\n\tfmt.Println(v, ok)\n\tv, ok = <-ch\n\tfmt.Println(v, ok)\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, 1)\n\tch <- 42\n\tclose(ch)\n\tv, ok := <-ch\n\tfmt.Println(v, ok)\n\tv, ok = <-ch\n\tfmt.Println(v, ok)\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tclose(ch)\n\tclose(ch)\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. When does a closed channel return the zero value with false?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "nil-channel",
+    "title": "Nil Channels",
+    "category": "Channels",
+    "description": "A nil channel disables its select case; direct sends and receives cannot complete.",
+    "question": "Why set a closed input to nil in select?",
+    "answer": "A closed channel remains ready; nil disables that case and avoids repeated zero-value receives.",
+    "diagram": "closed input → nil → select case disabled",
+    "prerequisites": [
+      "closing"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta := make(chan int, 1)\n\ta <- 42\n\tclose(a)\n\tfor a != nil {\n\t\tselect {\n\t\tcase v, ok := <-a:\n\t\t\tif !ok {\n\t\t\t\ta = nil\n\t\t\t} else {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta := make(chan int, 1)\n\ta <- 42\n\tclose(a)\n\tfor a != nil {\n\t\tselect {\n\t\tcase v, ok := <-a:\n\t\t\tif !ok {\n\t\t\t\ta = nil\n\t\t\t} else {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar ch chan int\n\tfmt.Println(\"waiting on nil\")\n\t<-ch\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Why set a closed input to nil in select?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "select",
+    "title": "Select",
+    "category": "Channels",
+    "description": "Select chooses a ready communication case. Source order does not establish priority.",
+    "question": "Does the first ready case in source order win?",
+    "answer": "No. When several cases can proceed, selection is uniform pseudo-random among them.",
+    "diagram": "ready A / ready B → select",
+    "prerequisites": [
+      "unbuffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int, 1), make(chan int, 1)\n\ta <- 1\n\tb <- 2\n\tselect {\n\tcase v := <-a:\n\t\tfmt.Println(\"a\", v)\n\tcase v := <-b:\n\t\tfmt.Println(\"b\", v)\n\tcase <-ctx.Done():\n\t\treturn\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int, 1), make(chan int, 1)\n\ta <- 1\n\tb <- 2\n\tselect {\n\tcase v := <-a:\n\t\tfmt.Println(\"a\", v)\n\tcase v := <-b:\n\t\tfmt.Println(\"b\", v)\n\tcase <-ctx.Done():\n\t\treturn\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar ch chan int\n\tfor i := 0; i < jobs*100000; i++ {\n\t\tselect {\n\t\tcase <-ch:\n\t\tdefault:\n\t\t}\n\t}\n\tfmt.Println(\"default made a busy loop\")\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does the first ready case in source order win?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "worker-pool",
+    "title": "Worker Pool",
+    "category": "Core Patterns",
+    "description": "Bound worker count, pass jobs through a queue, and join workers before closing results.",
+    "question": "Who closes results?",
+    "answer": "A coordinator after every sender has exited. One worker cannot know the others are finished.",
+    "diagram": "jobs → workers → results",
+    "prerequisites": [
+      "waitgroup",
+      "buffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"runtime/trace\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tqueue := make(chan int, buffer)\n\tresults := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor w := 0; w < workers; w++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase n, ok := <-queue:\n\t\t\t\t\tif !ok {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\t\t\tselect {\n\t\t\t\t\tcase results <- n * n:\n\t\t\t\t\t\ttrace.Logf(ctx, \"worker-pool.completed\", \"Job %d\", n)\n\t\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tgo func() {\n\t\tdefer close(queue)\n\t\tfor n := 0; n < jobs; n++ {\n\t\t\tselect {\n\t\t\tcase queue <- n:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() { wg.Wait(); close(results) }()\n\tfor value := range results {\n\t\tfmt.Println(value)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tqueue := make(chan int, buffer)\n\tresults := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor w := 0; w < workers; w++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase n, ok := <-queue:\n\t\t\t\t\tif !ok {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\t\t\tselect {\n\t\t\t\t\tcase results <- n * n:\n\t\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tgo func() {\n\t\tdefer close(queue)\n\t\tfor n := 0; n < jobs; n++ {\n\t\t\tselect {\n\t\t\tcase queue <- n:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() { wg.Wait(); close(results) }()\n\tfor value := range results {\n\t\tfmt.Println(value)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tqueue := make(chan int, buffer)\n\tresults := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor w := 0; w < workers; w++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase n, ok := <-queue:\n\t\t\t\t\tif !ok {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\t\t\tselect {\n\t\t\t\t\tcase results <- n * n:\n\t\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tgo func() {\n\t\tfor n := 0; n < jobs; n++ {\n\t\t\tselect {\n\t\t\tcase queue <- n:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() { wg.Wait(); close(results) }()\n\tfor value := range results {\n\t\tfmt.Println(value)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Who closes results?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "fan-out",
+    "title": "Fan-Out",
+    "category": "Core Patterns",
+    "description": "Multiple workers compete to receive from one stream. Distribution is not broadcast.",
+    "question": "Does each worker receive every job?",
+    "answer": "No. Each channel value is received once; broadcast requires explicit replication.",
+    "diagram": "one input → competing workers",
+    "prerequisites": [
+      "worker-pool"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tqueue := make(chan int, buffer)\n\tresults := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor w := 0; w < workers; w++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase n, ok := <-queue:\n\t\t\t\t\tif !ok {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\t\t\tselect {\n\t\t\t\t\tcase results <- n:\n\t\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tgo func() {\n\t\tdefer close(queue)\n\t\tfor n := 0; n < jobs; n++ {\n\t\t\tselect {\n\t\t\tcase queue <- n:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() { wg.Wait(); close(results) }()\n\tfor value := range results {\n\t\tfmt.Println(value)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tqueue := make(chan int, buffer)\n\tresults := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor w := 0; w < workers; w++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase n, ok := <-queue:\n\t\t\t\t\tif !ok {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\t\t\tselect {\n\t\t\t\t\tcase results <- n:\n\t\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tgo func() {\n\t\tdefer close(queue)\n\t\tfor n := 0; n < jobs; n++ {\n\t\t\tselect {\n\t\t\tcase queue <- n:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() { wg.Wait(); close(results) }()\n\tfor value := range results {\n\t\tfmt.Println(value)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tqueue := make(chan int, buffer)\n\tresults := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor w := 0; w < workers; w++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase n, ok := <-queue:\n\t\t\t\t\tif !ok {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\t\t\tselect {\n\t\t\t\t\tcase results <- n:\n\t\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tgo func() {\n\t\tdefer close(queue)\n\t\tfor n := 0; n < jobs; n++ {\n\t\t\tselect {\n\t\t\tcase queue <- n:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() { close(results); wg.Wait() }()\n\tfor value := range results {\n\t\tfmt.Println(value)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does each worker receive every job?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "fan-in",
+    "title": "Fan-In",
+    "category": "Core Patterns",
+    "description": "Merge independent streams while preserving shutdown ownership.",
+    "question": "Is global arrival order deterministic?",
+    "answer": "No. Per-sender order can be preserved while interleaving changes across runs.",
+    "diagram": "stream A + stream B → merged output",
+    "prerequisites": [
+      "waitgroup",
+      "closing"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tout := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\tgo func(ch chan int) {\n\t\t\tdefer close(ch)\n\t\t\tfor i := 0; i < jobs; i++ {\n\t\t\t\tselect {\n\t\t\t\tcase ch <- i:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t}\n\tgo func() { wg.Wait(); close(out) }()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tout := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\tgo func(ch chan int) {\n\t\t\tdefer close(ch)\n\t\t\tfor i := 0; i < jobs; i++ {\n\t\t\t\tselect {\n\t\t\t\tcase ch <- i:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t}\n\tgo func() { wg.Wait(); close(out) }()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tout := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\tgo func(ch chan int) {\n\t\t\tdefer close(ch)\n\t\t\tfor i := 0; i < jobs; i++ {\n\t\t\t\tselect {\n\t\t\t\tcase ch <- i:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t}\n\tgo func() { close(out); wg.Wait() }()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Is global arrival order deterministic?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "pipeline",
+    "title": "Pipeline",
+    "category": "Core Patterns",
+    "description": "Independent stages exchange values and propagate completion.",
+    "question": "Why must every stage arrange termination?",
+    "answer": "A downstream return can strand an upstream sender; completion and cancellation must propagate.",
+    "diagram": "generate → square → consume",
+    "prerequisites": [
+      "closing",
+      "select"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tin, out := make(chan int), make(chan int)\n\tgo func() {\n\t\tdefer close(in)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase in <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() {\n\t\tdefer close(out)\n\t\tfor v := range in {\n\t\t\tselect {\n\t\t\tcase out <- v * v:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tin, out := make(chan int), make(chan int)\n\tgo func() {\n\t\tdefer close(in)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase in <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() {\n\t\tdefer close(out)\n\t\tfor v := range in {\n\t\t\tselect {\n\t\t\tcase out <- v * v:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tin, out := make(chan int), make(chan int)\n\tgo func() {\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase in <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tgo func() {\n\t\tdefer close(out)\n\t\tfor v := range in {\n\t\t\tselect {\n\t\t\tcase out <- v * v:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Why must every stage arrange termination?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "generator",
+    "title": "Generator",
+    "category": "Core Patterns",
+    "description": "A receive-only stream exposes values as the producer makes them available.",
+    "question": "Is a channel generator free?",
+    "answer": "No. Its goroutine and retained values require a termination contract.",
+    "diagram": "producer → lazy stream → consumer",
+    "prerequisites": [
+      "ownership"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Is a channel generator free?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "cancellation",
+    "title": "Cancellation",
+    "category": "Core Patterns",
+    "description": "Cancellation is a signal. Owned goroutines must observe it and be joined.",
+    "question": "Does cancel wait for the worker?",
+    "answer": "No. A separate join is needed to know cleanup has completed.",
+    "diagram": "parent cancel → worker observes → join",
+    "prerequisites": [
+      "select"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tdone := make(chan struct{})\n\tgo func() { defer close(done); <-ctx.Done(); fmt.Println(\"worker stopped:\", ctx.Err()) }()\n\tcancel()\n\t<-done\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tdone := make(chan struct{})\n\tgo func() { defer close(done); <-ctx.Done(); fmt.Println(\"worker stopped:\", ctx.Err()) }()\n\tcancel()\n\t<-done\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tdone := make(chan struct{})\n\tgo func() { defer close(done); <-make(chan struct{}); fmt.Println(\"worker stopped:\", ctx.Err()) }()\n\tcancel()\n\t<-done\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does cancel wait for the worker?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "done-channel",
+    "title": "Done Channel",
+    "category": "Core Patterns",
+    "description": "Closing a done channel broadcasts a signal to all receivers.",
+    "question": "Why close instead of sending one signal?",
+    "answer": "A single send wakes one receiver. Close makes every receive ready.",
+    "diagram": "close(done) → all waiters",
+    "prerequisites": [
+      "closing"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tdone := make(chan struct{})\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < workers; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); <-done; fmt.Println(\"stopped\") }()\n\t}\n\tclose(done)\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tdone := make(chan struct{})\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < workers; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); <-done; fmt.Println(\"stopped\") }()\n\t}\n\tclose(done)\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tdone := make(chan struct{})\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < workers; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); <-done }()\n\t}\n\tdone <- struct{}{}\n\twg.Wait()\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Why close instead of sending one signal?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "timeout",
+    "title": "Timeout",
+    "category": "Core Patterns",
+    "description": "A context deadline is cooperative cancellation, not forced goroutine termination.",
+    "question": "Does a deadline forcibly stop work?",
+    "answer": "No. Operations must accept the context or explicitly select on its Done channel.",
+    "diagram": "deadline → cancellation signal → operation stops",
+    "prerequisites": [
+      "cancellation"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithTimeout(ctx, time.Duration(delayMS+1)*time.Millisecond)\n\tdefer cancel()\n\tselect {\n\tcase <-time.After(time.Second):\n\t\tfmt.Println(\"completed\")\n\tcase <-ctx.Done():\n\t\tfmt.Println(ctx.Err())\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithTimeout(ctx, time.Duration(delayMS+1)*time.Millisecond)\n\tdefer cancel()\n\tselect {\n\tcase <-time.After(time.Second):\n\t\tfmt.Println(\"completed\")\n\tcase <-ctx.Done():\n\t\tfmt.Println(ctx.Err())\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithTimeout(ctx, time.Millisecond)\n\tdefer cancel()\n\ttime.Sleep(50 * time.Millisecond)\n\tfmt.Println(\"work ignored deadline:\", ctx.Err())\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does a deadline forcibly stop work?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "semaphore",
+    "title": "Semaphore",
+    "category": "Core Patterns",
+    "description": "Acquire a permit before launching work to bound active tasks.",
+    "question": "Where should acquisition happen?",
+    "answer": "Before spawning if you also want to bound the number of waiting goroutines.",
+    "diagram": "permit → task → release",
+    "prerequisites": [
+      "buffered",
+      "waitgroup"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tsem := make(chan struct{}, workers)\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\tselect {\n\t\tcase sem <- struct{}{}:\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t\twg.Add(1)\n\t\tgo func(i int) {\n\t\t\tdefer wg.Done()\n\t\t\tdefer func() { <-sem }()\n\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\tfmt.Println(i)\n\t\t}(i)\n\t}\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tsem := make(chan struct{}, workers)\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\tselect {\n\t\tcase sem <- struct{}{}:\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t\twg.Add(1)\n\t\tgo func(i int) {\n\t\t\tdefer wg.Done()\n\t\t\tdefer func() { <-sem }()\n\t\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t\t\tfmt.Println(i)\n\t\t}(i)\n\t}\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tsem := make(chan struct{}, workers)\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\tselect {\n\t\tcase sem <- struct{}{}:\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t\twg.Add(1)\n\t\tgo func(i int) { defer wg.Done(); time.Sleep(time.Duration(delayMS) * time.Millisecond); fmt.Println(i) }(i)\n\t}\n\twg.Wait()\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Where should acquisition happen?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "rate-limiter",
+    "title": "Rate Limiter",
+    "category": "Core Patterns",
+    "description": "A ticker can pace a simple stream; rate and concurrency are different controls.",
+    "question": "Does sleeping independently in every goroutine impose a global rate?",
+    "answer": "No. They may wake together and create a burst. Pace admission centrally.",
+    "diagram": "ticker → admission → work",
+    "prerequisites": [
+      "timeout"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tticker := time.NewTicker(time.Duration(delayMS+1) * time.Millisecond)\n\tdefer ticker.Stop()\n\tfor i := 0; i < jobs; i++ {\n\t\tselect {\n\t\tcase <-ticker.C:\n\t\t\tfmt.Println(i)\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tticker := time.NewTicker(time.Duration(delayMS+1) * time.Millisecond)\n\tdefer ticker.Stop()\n\tfor i := 0; i < jobs; i++ {\n\t\tselect {\n\t\tcase <-ticker.C:\n\t\t\tfmt.Println(i)\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\t}\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tfor i := 0; i < jobs; i++ {\n\t\tgo func(i int) { time.Sleep(time.Duration(delayMS) * time.Millisecond); fmt.Println(i) }(i)\n\t}\n\ttime.Sleep(time.Duration(delayMS+20) * time.Millisecond)\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does sleeping independently in every goroutine impose a global rate?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "singleflight",
+    "title": "Singleflight",
+    "category": "Synchronization",
+    "description": "Concurrent calls with the same key share one in-flight result; this is not a persistent cache.",
+    "question": "Must callers share the Group?",
+    "answer": "Yes. Separate Group instances cannot suppress each other’s work.",
+    "diagram": "same key → one in-flight call → shared result",
+    "prerequisites": [
+      "waitgroup"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/singleflight\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar group singleflight.Group\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tv, err, shared := group.Do(\"key\", func() (any, error) { time.Sleep(time.Duration(delayMS) * time.Millisecond); return 42, nil })\n\t\t\tfmt.Println(v, err, shared)\n\t\t}()\n\t}\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/singleflight\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar group singleflight.Group\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tv, err, shared := group.Do(\"key\", func() (any, error) { time.Sleep(time.Duration(delayMS) * time.Millisecond); return 42, nil })\n\t\t\tfmt.Println(v, err, shared)\n\t\t}()\n\t}\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/singleflight\"\n\t\"sync\"\n\t\"sync/atomic\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\tvar calls atomic.Int64\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tvar group singleflight.Group\n\t\t\t_, _, _ = group.Do(\"key\", func() (any, error) { calls.Add(1); return 42, nil })\n\t\t}()\n\t}\n\twg.Wait()\n\tfmt.Println(\"calls with unshared groups:\", calls.Load())\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Must callers share the Group?",
+    "references": [
+      "https://pkg.go.dev/golang.org/x/sync/singleflight"
+    ]
+  },
+  {
+    "id": "once",
+    "title": "Once",
+    "category": "Synchronization",
+    "description": "Once publishes completion of one initialization to competing callers.",
+    "question": "Can initialization recursively call the same Once?",
+    "answer": "No. The inner call waits for completion of the outer call, which cannot finish.",
+    "diagram": "callers → Once → initialize",
+    "prerequisites": [
+      "mutex"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar once sync.Once\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); once.Do(func() { fmt.Println(\"initialized\") }) }()\n\t}\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar once sync.Once\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); once.Do(func() { fmt.Println(\"initialized\") }) }()\n\t}\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar once sync.Once\n\tonce.Do(func() { fmt.Println(\"recursive initialization\"); once.Do(func() {}) })\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Can initialization recursively call the same Once?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "cond",
+    "title": "Cond",
+    "category": "Synchronization",
+    "description": "Wait releases the lock and reacquires it before returning. Re-check the predicate in a loop.",
+    "question": "Why use a predicate loop?",
+    "answer": "A wakeup does not establish that your predicate still holds after reacquiring the lock.",
+    "diagram": "predicate + lock → Wait → Broadcast → recheck",
+    "prerequisites": [
+      "mutex"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.Mutex\n\tcond := sync.NewCond(&mu)\n\tready := false\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tmu.Lock()\n\t\tdefer mu.Unlock()\n\t\tfor !ready {\n\t\t\tcond.Wait()\n\t\t}\n\t\tfmt.Println(\"condition satisfied\")\n\t}()\n\tmu.Lock()\n\tready = true\n\tcond.Broadcast()\n\tmu.Unlock()\n\t<-done\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.Mutex\n\tcond := sync.NewCond(&mu)\n\tready := false\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tmu.Lock()\n\t\tdefer mu.Unlock()\n\t\tfor !ready {\n\t\t\tcond.Wait()\n\t\t}\n\t\tfmt.Println(\"condition satisfied\")\n\t}()\n\tmu.Lock()\n\tready = true\n\tcond.Broadcast()\n\tmu.Unlock()\n\t<-done\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar mu sync.Mutex\n\tcond := sync.NewCond(&mu)\n\tready := false\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tmu.Lock()\n\t\tdefer mu.Unlock()\n\t\tfor !ready {\n\t\t\tcond.Wait()\n\t\t}\n\t\tfmt.Println(\"condition satisfied\")\n\t}()\n\tmu.Lock()\n\tcond.Broadcast()\n\tmu.Unlock()\n\t<-done\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Why use a predicate loop?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "pool",
+    "title": "Pool",
+    "category": "Synchronization",
+    "description": "Pool offers temporary object reuse; entries may disappear at any time.",
+    "question": "Can Pool hold required application state?",
+    "answer": "No. Use durable ownership or an explicit cache when retention is required.",
+    "diagram": "Get → reset → use → Put ↔ GC",
+    "prerequisites": [
+      "mutex"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"fmt\"\n\t\"runtime\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tpool := sync.Pool{New: func() any { return new(bytes.Buffer) }}\n\tfor i := 0; i < jobs; i++ {\n\t\tb := pool.Get().(*bytes.Buffer)\n\t\tb.Reset()\n\t\tfmt.Fprint(b, i)\n\t\tfmt.Println(b.String())\n\t\tpool.Put(b)\n\t}\n\truntime.GC()\n}\n",
+      "production": "package main\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"runtime\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tpool := sync.Pool{New: func() any { return new(bytes.Buffer) }}\n\tfor i := 0; i < jobs; i++ {\n\t\tb := pool.Get().(*bytes.Buffer)\n\t\tb.Reset()\n\t\tfmt.Fprint(b, i)\n\t\tfmt.Println(b.String())\n\t\tpool.Put(b)\n\t}\n\truntime.GC()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"runtime\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar pool sync.Pool\n\tpool.Put(\"not durable storage\")\n\truntime.GC()\n\truntime.GC()\n\tfmt.Println(\"may be nil:\", pool.Get())\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Can Pool hold required application state?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "structured-concurrency",
+    "title": "Structured Concurrency",
+    "category": "Advanced",
+    "description": "Tie task lifetimes to a scope, propagate errors, cancel siblings, and join.",
+    "question": "When is an errgroup context canceled?",
+    "answer": "On the first non-nil task error or when Wait returns. Do not reuse it for subsequent independent work.",
+    "diagram": "scope → child tasks → error/cancel → join",
+    "prerequisites": [
+      "cancellation",
+      "waitgroup"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/errgroup\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgroup, ctx := errgroup.WithContext(ctx)\n\tgroup.SetLimit(workers)\n\tfor i := 0; i < jobs; i++ {\n\t\tgroup.Go(func() error {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn ctx.Err()\n\t\t\tcase <-time.After(time.Duration(delayMS) * time.Millisecond):\n\t\t\t\tfmt.Println(i)\n\t\t\t\treturn nil\n\t\t\t}\n\t\t})\n\t}\n\tfmt.Println(\"joined:\", group.Wait())\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/errgroup\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgroup, ctx := errgroup.WithContext(ctx)\n\tgroup.SetLimit(workers)\n\tfor i := 0; i < jobs; i++ {\n\t\tgroup.Go(func() error {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn ctx.Err()\n\t\t\tcase <-time.After(time.Duration(delayMS) * time.Millisecond):\n\t\t\t\tfmt.Println(i)\n\t\t\t\treturn nil\n\t\t\t}\n\t\t})\n\t}\n\tfmt.Println(\"joined:\", group.Wait())\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/errgroup\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgroup, _ := errgroup.WithContext(ctx)\n\tgroup.Go(func() error { return fmt.Errorf(\"worker failed\") })\n\tfmt.Println(\"forgot to inspect Wait\")\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. When is an errgroup context canceled?",
+    "references": [
+      "https://pkg.go.dev/golang.org/x/sync/errgroup"
+    ]
+  },
+  {
+    "id": "bounded-concurrency",
+    "title": "Bounded Concurrency",
+    "category": "Advanced",
+    "description": "Admission limits control resource pressure independently of workload size.",
+    "question": "What does a zero errgroup limit do?",
+    "answer": "It prevents new goroutines from being added. It does not mean unlimited.",
+    "diagram": "admission limit → active tasks",
+    "prerequisites": [
+      "structured-concurrency",
+      "semaphore"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/errgroup\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgroup, ctx := errgroup.WithContext(ctx)\n\tgroup.SetLimit(workers)\n\tfor i := 0; i < jobs; i++ {\n\t\tgroup.Go(func() error {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn ctx.Err()\n\t\t\tcase <-time.After(time.Duration(delayMS) * time.Millisecond):\n\t\t\t\tfmt.Println(i)\n\t\t\t\treturn nil\n\t\t\t}\n\t\t})\n\t}\n\tfmt.Println(\"joined:\", group.Wait())\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/errgroup\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgroup, ctx := errgroup.WithContext(ctx)\n\tgroup.SetLimit(workers)\n\tfor i := 0; i < jobs; i++ {\n\t\tgroup.Go(func() error {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn ctx.Err()\n\t\t\tcase <-time.After(time.Duration(delayMS) * time.Millisecond):\n\t\t\t\tfmt.Println(i)\n\t\t\t\treturn nil\n\t\t\t}\n\t\t})\n\t}\n\tfmt.Println(\"joined:\", group.Wait())\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"golang.org/x/sync/errgroup\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tgroup, ctx := errgroup.WithContext(ctx)\n\tgroup.SetLimit(0)\n\tfor i := 0; i < jobs; i++ {\n\t\tgroup.Go(func() error {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn ctx.Err()\n\t\t\tcase <-time.After(time.Duration(delayMS) * time.Millisecond):\n\t\t\t\tfmt.Println(i)\n\t\t\t\treturn nil\n\t\t\t}\n\t\t})\n\t}\n\tfmt.Println(\"joined:\", group.Wait())\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. What does a zero errgroup limit do?",
+    "references": [
+      "https://pkg.go.dev/golang.org/x/sync/errgroup"
+    ]
+  },
+  {
+    "id": "backpressure",
+    "title": "Backpressure",
+    "category": "Advanced",
+    "description": "Slow consumers propagate waiting upstream once queue capacity is exhausted.",
+    "question": "Does a larger buffer fix a permanently slower consumer?",
+    "answer": "It absorbs a bounded burst; sustained imbalance eventually fills any finite queue.",
+    "diagram": "producer → filling buffer → slow consumer",
+    "prerequisites": [
+      "buffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tch <- i\n\t\t}\n\t}()\n\tfmt.Println(\"consumer abandoned stream\")\n\ttime.Sleep(50 * time.Millisecond)\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does a larger buffer fix a permanently slower consumer?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "producer-consumer",
+    "title": "Producer / Consumer",
+    "category": "Advanced",
+    "description": "Separate production from consumption with a bounded queue and completion contract.",
+    "question": "Who owns channel closure?",
+    "answer": "The sending side or a coordinator that knows all senders have stopped.",
+    "diagram": "producer → queue → consumer",
+    "prerequisites": [
+      "buffered",
+      "closing"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int, buffer)\n\tgo func() {\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfor v := range ch {\n\t\tfmt.Println(v)\n\t\ttime.Sleep(time.Duration(delayMS) * time.Millisecond)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Who owns channel closure?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "work-stealing",
+    "title": "Scheduler Distribution",
+    "category": "Runtime",
+    "description": "Observe running intervals across processors. A migration does not prove a work-steal operation.",
+    "question": "Does seeing a goroutine on another P prove work stealing?",
+    "answer": "No. The trace establishes execution placement; it does not expose every scheduler decision. The broken variant violates a parallelism expectation, not program correctness.",
+    "diagram": "runnable work → processors (observed placement)",
+    "prerequisites": [
+      "goroutines"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func(i int) {\n\t\t\tdefer wg.Done()\n\t\t\tsum := uint64(0)\n\t\t\tfor n := 0; n < (i+1)*100000; n++ {\n\t\t\t\tsum += uint64(n)\n\t\t\t}\n\t\t\tfmt.Println(i, sum)\n\t\t}(i)\n\t}\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func(i int) {\n\t\t\tdefer wg.Done()\n\t\t\tsum := uint64(0)\n\t\t\tfor n := 0; n < (i+1)*100000; n++ {\n\t\t\t\tsum += uint64(n)\n\t\t\t}\n\t\t\tfmt.Println(i, sum)\n\t\t}(i)\n\t}\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"runtime\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\truntime.GOMAXPROCS(1)\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tsum := 0\n\t\t\tfor n := 0; n < 1000000; n++ {\n\t\t\t\tsum += n\n\t\t\t}\n\t\t\tfmt.Println(sum)\n\t\t}()\n\t}\n\twg.Wait()\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does seeing a goroutine on another P prove work stealing?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "pipeline-cancellation",
+    "title": "Pipeline Cancellation",
+    "category": "Advanced",
+    "description": "Stopping downstream must release upstream producers.",
+    "question": "Why does buffering alone not guarantee cleanup?",
+    "answer": "The number of abandoned values can exceed capacity. Cancellation and joining establish termination.",
+    "diagram": "early consumer exit → cancel upstream → join",
+    "prerequisites": [
+      "pipeline",
+      "cancellation"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tch := make(chan int)\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfmt.Println(<-ch)\n\tcancel()\n\t<-done\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tch := make(chan int)\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfmt.Println(<-ch)\n\tcancel()\n\t<-done\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tgo func() {\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tch <- i\n\t\t}\n\t}()\n\tfmt.Println(<-ch)\n\ttime.Sleep(50 * time.Millisecond)\n\tfmt.Println(\"producer remains blocked until process exit\")\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Why does buffering alone not guarantee cleanup?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "goroutine-leak",
+    "title": "Goroutine Leak",
+    "category": "Failure Modes",
+    "description": "A task can outlive its intended scope while the process remains otherwise healthy.",
+    "question": "Does a waiting goroutine prove a leak?",
+    "answer": "No. A leak depends on intended lifetime and whether future work can release it; inspect code and repeated captures.",
+    "diagram": "abandoned receiver → blocked producer",
+    "prerequisites": [
+      "pipeline-cancellation"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tch := make(chan int)\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfmt.Println(<-ch)\n\tcancel()\n\t<-done\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tch := make(chan int)\n\tdone := make(chan struct{})\n\tgo func() {\n\t\tdefer close(done)\n\t\tdefer close(ch)\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tselect {\n\t\t\tcase ch <- i:\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n\tfmt.Println(<-ch)\n\tcancel()\n\t<-done\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tgo func() {\n\t\tfor i := 0; i < jobs; i++ {\n\t\t\tch <- i\n\t\t}\n\t}()\n\tfmt.Println(<-ch)\n\ttime.Sleep(50 * time.Millisecond)\n\tfmt.Println(\"producer remains blocked until process exit\")\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does a waiting goroutine prove a leak?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "deadlock",
+    "title": "Deadlock",
+    "category": "Failure Modes",
+    "description": "A rendezvous without a possible peer cannot make progress.",
+    "question": "Does a timeout prove deadlock?",
+    "answer": "No. It proves the time budget expired. This example’s source establishes the missing receiver; arbitrary code needs more evidence.",
+    "diagram": "sender → waiting for absent receiver",
+    "prerequisites": [
+      "unbuffered"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tgo func() { ch <- 42 }()\n\tfmt.Println(<-ch)\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tgo func() { ch <- 42 }()\n\tfmt.Println(<-ch)\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tch := make(chan int)\n\tfmt.Println(\"sending without any receiver\")\n\tch <- 42\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does a timeout prove deadlock?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "race",
+    "title": "Data Race",
+    "category": "Failure Modes",
+    "description": "Concurrent unsynchronized access with at least one write is a data race.",
+    "question": "Can tracing alone establish data-race freedom?",
+    "answer": "No. Run the actual race detector on exercised workloads; absence of a report is not a proof.",
+    "diagram": "unsynchronized writers → shared memory",
+    "prerequisites": [
+      "atomic"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"sync/atomic\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar n atomic.Int64\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); n.Add(1) }()\n\t}\n\twg.Wait()\n\tfmt.Println(n.Load())\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"sync/atomic\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tvar n atomic.Int64\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); n.Add(1) }()\n\t}\n\twg.Wait()\n\tfmt.Println(n.Load())\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tn := 0\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < jobs; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor j := 0; j < 1000; j++ {\n\t\t\t\tn++\n\t\t\t}\n\t\t}()\n\t}\n\twg.Wait()\n\tfmt.Println(n)\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Can tracing alone establish data-race freedom?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "or-done",
+    "title": "Or-Done",
+    "category": "Advanced Channels",
+    "description": "Release a forwarding stage when either input completes or cancellation arrives.",
+    "question": "Must cancellation cover both receive and send?",
+    "answer": "Yes. Either operation can block; observing cancellation on only one side can strand a forwarder.",
+    "diagram": "input or cancellation → forwarding output",
+    "prerequisites": [
+      "cancellation",
+      "select"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tdefer cancel()\n\tin, out := make(chan int), make(chan int)\n\tgo func() {\n\t\tdefer close(out)\n\t\tfor {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\tcase v, ok := <-in:\n\t\t\t\tif !ok {\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}()\n\tcancel()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tdefer cancel()\n\tin, out := make(chan int), make(chan int)\n\tgo func() {\n\t\tdefer close(out)\n\t\tfor {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\tcase v, ok := <-in:\n\t\t\t\tif !ok {\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}()\n\tcancel()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tdefer cancel()\n\tin := make(chan int)\n\tcancel()\n\tfmt.Println(\"ignoring done while receiving\", ctx.Err())\n\t<-in\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Must cancellation cover both receive and send?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "tee",
+    "title": "Tee",
+    "category": "Advanced Channels",
+    "description": "Replicate each value to both outputs while allowing either receiver to arrive first.",
+    "question": "Why disable an output after sending?",
+    "answer": "Otherwise the same output can receive both copies while the other misses the value.",
+    "diagram": "input → output A + output B",
+    "prerequisites": [
+      "nil-channel",
+      "select"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}(ch)\n\t}\n\tfor i := 0; i < jobs; i++ {\n\t\tleft, right := a, b\n\t\tfor n := 0; n < 2; n++ {\n\t\t\tselect {\n\t\t\tcase left <- i:\n\t\t\t\tleft = nil\n\t\t\tcase right <- i:\n\t\t\t\tright = nil\n\t\t\tcase <-ctx.Done():\n\t\t\t\tclose(a)\n\t\t\t\tclose(b)\n\t\t\t\twg.Wait()\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}\n\tclose(a)\n\tclose(b)\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}(ch)\n\t}\n\tfor i := 0; i < jobs; i++ {\n\t\tleft, right := a, b\n\t\tfor n := 0; n < 2; n++ {\n\t\t\tselect {\n\t\t\tcase left <- i:\n\t\t\t\tleft = nil\n\t\t\tcase right <- i:\n\t\t\t\tright = nil\n\t\t\tcase <-ctx.Done():\n\t\t\t\tclose(a)\n\t\t\t\tclose(b)\n\t\t\t\twg.Wait()\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}\n\tclose(a)\n\tclose(b)\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}(ch)\n\t}\n\tfor i := 0; i < jobs; i++ {\n\t\tleft, right := a, b\n\t\tfor n := 0; n < 2; n++ {\n\t\t\tselect {\n\t\t\tcase left <- i:\n\t\t\t\tleft = a\n\t\t\tcase right <- i:\n\t\t\t\tright = b\n\t\t\tcase <-ctx.Done():\n\t\t\t\tclose(a)\n\t\t\t\tclose(b)\n\t\t\t\twg.Wait()\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}\n\tclose(a)\n\tclose(b)\n\twg.Wait()\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Why disable an output after sending?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "bridge",
+    "title": "Bridge",
+    "category": "Advanced Channels",
+    "description": "Flatten a stream of streams while preserving each inner stream’s order.",
+    "question": "What if an inner stream never closes?",
+    "answer": "Sequential flattening waits there indefinitely unless receives are cancellation-aware.",
+    "diagram": "stream of streams → inner stream → values",
+    "prerequisites": [
+      "closing",
+      "pipeline"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tstreams := make(chan (<-chan int), 1)\n\tinner := make(chan int, 2)\n\tinner <- 1\n\tinner <- 2\n\tclose(inner)\n\tstreams <- inner\n\tclose(streams)\n\tfor stream := range streams {\n\t\tfor v := range stream {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\tdefault:\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tstreams := make(chan (<-chan int), 1)\n\tinner := make(chan int, 2)\n\tinner <- 1\n\tinner <- 2\n\tclose(inner)\n\tstreams <- inner\n\tclose(streams)\n\tfor stream := range streams {\n\t\tfor v := range stream {\n\t\t\tselect {\n\t\t\tcase <-ctx.Done():\n\t\t\t\treturn\n\t\t\tdefault:\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tstreams := make(chan (<-chan int), 1)\n\tinner := make(chan int, 1)\n\tinner <- 42\n\tstreams <- inner\n\tclose(streams)\n\tfor stream := range streams {\n\t\tfor v := range stream {\n\t\t\tfmt.Println(v)\n\t\t}\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. What if an inner stream never closes?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "multiplexing",
+    "title": "Multiplexing",
+    "category": "Advanced Channels",
+    "description": "Merge multiple independently arriving streams into one output.",
+    "question": "How is multiplexing related to fan-in?",
+    "answer": "Fan-in is one implementation of multiplexing; the names describe overlapping structures.",
+    "diagram": "multiple inputs → one output",
+    "prerequisites": [
+      "fan-in"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tout := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\tgo func(ch chan int) {\n\t\t\tdefer close(ch)\n\t\t\tfor i := 0; i < jobs; i++ {\n\t\t\t\tselect {\n\t\t\t\tcase ch <- i:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t}\n\tgo func() { wg.Wait(); close(out) }()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tout := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\tgo func(ch chan int) {\n\t\t\tdefer close(ch)\n\t\t\tfor i := 0; i < jobs; i++ {\n\t\t\t\tselect {\n\t\t\t\tcase ch <- i:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t}\n\tgo func() { wg.Wait(); close(out) }()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\ta, b := make(chan int), make(chan int)\n\tout := make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{a, b} {\n\t\tgo func(ch chan int) {\n\t\t\tfor i := 0; i < jobs; i++ {\n\t\t\t\tselect {\n\t\t\t\tcase ch <- i:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tselect {\n\t\t\t\tcase out <- v:\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}(ch)\n\t}\n\tgo func() { wg.Wait(); close(out) }()\n\tfor v := range out {\n\t\tfmt.Println(v)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. How is multiplexing related to fan-in?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "demultiplexing",
+    "title": "Demultiplexing",
+    "category": "Advanced Channels",
+    "description": "Route values by an explicit rule rather than nondeterministic worker competition.",
+    "question": "How does routing differ from fan-out?",
+    "answer": "Routing chooses a destination by policy. Competing receives let scheduling decide who receives a job.",
+    "diagram": "input → routing rule → selected output",
+    "prerequisites": [
+      "fan-out"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\teven, odd := make(chan int), make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{even, odd} {\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}(ch)\n\t}\n\tfor i := 0; i < jobs; i++ {\n\t\ttarget := even\n\t\tif i%2 != 0 {\n\t\t\ttarget = odd\n\t\t}\n\t\tselect {\n\t\tcase target <- i:\n\t\tcase <-ctx.Done():\n\t\t\tclose(even)\n\t\t\tclose(odd)\n\t\t\twg.Wait()\n\t\t\treturn\n\t\t}\n\t}\n\tclose(even)\n\tclose(odd)\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\teven, odd := make(chan int), make(chan int)\n\tvar wg sync.WaitGroup\n\tfor _, ch := range []chan int{even, odd} {\n\t\twg.Add(1)\n\t\tgo func(ch chan int) {\n\t\t\tdefer wg.Done()\n\t\t\tfor v := range ch {\n\t\t\t\tfmt.Println(v)\n\t\t\t}\n\t\t}(ch)\n\t}\n\tfor i := 0; i < jobs; i++ {\n\t\ttarget := even\n\t\tif i%2 != 0 {\n\t\t\ttarget = odd\n\t\t}\n\t\tselect {\n\t\tcase target <- i:\n\t\tcase <-ctx.Done():\n\t\t\tclose(even)\n\t\t\tclose(odd)\n\t\t\twg.Wait()\n\t\t\treturn\n\t\t}\n\t}\n\tclose(even)\n\tclose(odd)\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\teven := make(chan int)\n\tfmt.Println(\"route has no consumer\")\n\teven <- 2\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. How does routing differ from fan-out?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "priority-select",
+    "title": "Priority Select",
+    "category": "Advanced Channels",
+    "description": "A preliminary cancellation check biases control handling but does not create strict language-level priority.",
+    "question": "Does placing cancellation first guarantee priority?",
+    "answer": "No. A two-stage check reduces one race window but cannot make cancellation atomic with subsequent work.",
+    "diagram": "precheck cancellation → ordinary select",
+    "prerequisites": [
+      "select",
+      "cancellation"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tcancel()\n\tdata := make(chan int, 1)\n\tdata <- 42\n\tselect {\n\tcase <-ctx.Done():\n\t\tfmt.Println(\"canceled before work\")\n\t\treturn\n\tdefault:\n\t}\n\tselect {\n\tcase <-ctx.Done():\n\t\treturn\n\tcase v := <-data:\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"os\"\n\t\"os/signal\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\tctx, cancel := context.WithTimeout(ctx, 2*time.Second)\n\tdefer cancel()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tcancel()\n\tdata := make(chan int, 1)\n\tdata <- 42\n\tselect {\n\tcase <-ctx.Done():\n\t\tfmt.Println(\"canceled before work\")\n\t\treturn\n\tdefault:\n\t}\n\tselect {\n\tcase <-ctx.Done():\n\t\treturn\n\tcase v := <-data:\n\t\tfmt.Println(v)\n\t}\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc main() {\n\tctx := context.Background()\n\trun(ctx)\n}\n\nfunc run(ctx context.Context) {\n\tctx, cancel := context.WithCancel(ctx)\n\tcancel()\n\tdata := make(chan int, 1)\n\tdata <- 42\n\tselect {\n\tcase <-ctx.Done():\n\t\tfmt.Println(\"cancel\")\n\tcase v := <-data:\n\t\tfmt.Println(\"work despite ready cancel\", v)\n\t}\n}\n"
+    },
+    "productionNote": "Adds an interrupt-aware, two-second context scope. Cancellation remains cooperative: inspect which operations actually observe ctx.",
+    "experiments": [
+      "Change jobs, workers, buffer, and delay where used by this source.",
+      "Compare repeated captures with GOMAXPROCS 1 and 4.",
+      "Run the broken variant, identify the missing guarantee, then repair it locally."
+    ],
+    "exercise": "Explain the behavior using a specific source line and collected evidence. Does placing cancellation first guarantee priority?",
+    "references": [
+      "https://go.dev/ref/spec",
+      "https://pkg.go.dev/sync",
+      "https://go.dev/blog/pipelines"
+    ]
+  },
+  {
+    "id": "circuit-breaker",
+    "title": "Circuit Breaker",
+    "category": "Resilience",
+    "description": "Reject calls after repeated dependency failures and admit one recovery probe.",
+    "question": "Why must half-open admission be bounded, and what should happen to an old in-flight result?",
+    "answer": "An open breaker rejects calls. After cooldown this example admits one probe. A generation counter prevents results admitted before a state change from overwriting newer state. The broken variant bypasses rejection and calls the failing dependency again.",
+    "diagram": "closed → open → half-open → closed",
+    "prerequisites": [
+      "mutex",
+      "timeout"
+    ],
+    "productionNote": "Concurrent probe admission and stale-result protection are demonstrated. The clock and dependency are injected; this is an in-memory consecutive-failure policy, not a rolling-window or distributed breaker. Bound actual dependency calls with their own context deadlines.",
+    "experiments": [
+      "Count downstream calls before and after opening.",
+      "Inspect the realistic variant: the second probe must be rejected.",
+      "Change the failure threshold and recovery result."
+    ],
+    "exercise": "Run both working and broken variants. Why must half-open admission be bounded, and what should happen to an old in-flight result? Cite console output and source evidence; a race-free trace alone does not prove business correctness.",
+    "references": [
+      "https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype breaker struct {\n\tmu         sync.Mutex\n\tfailures   int\n\tuntil      time.Time\n\tprobe      bool\n\tgeneration int\n}\n\nfunc (b *breaker) call(now time.Time, operation func() error) error {\n\tb.mu.Lock()\n\tif !b.until.IsZero() {\n\t\tif now.Before(b.until) || b.probe {\n\t\t\tb.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"circuit open\")\n\t\t}\n\t\tb.probe = true\n\t\tfmt.Println(\"half-open probe\")\n\t}\n\tgeneration := b.generation\n\tb.mu.Unlock()\n\terr := operation()\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n\tif generation != b.generation {\n\t\treturn err\n\t}\n\tif err == nil {\n\t\tb.failures = 0\n\t\tb.until = time.Time{}\n\t\tb.probe = false\n\t\tfmt.Println(\"closed\")\n\t\treturn nil\n\t}\n\tb.failures++\n\tif b.probe || b.failures >= 2 {\n\t\tb.until = now.Add(time.Duration(delayMS+1) * time.Millisecond)\n\t\tb.probe = false\n\t\tb.generation++\n\t\tfmt.Println(\"opened\")\n\t}\n\treturn err\n}\nfunc main() {\n\tb := new(breaker)\n\tnow := time.Now()\n\tfail := func() error { fmt.Println(\"downstream called\"); return fmt.Errorf(\"dependency unavailable\") }\n\tfor i := 0; i < 3; i++ {\n\t\tfmt.Println(\"result\", b.call(now, fail))\n\t}\n\tfmt.Println(\"recovery\", b.call(now.Add(time.Duration(delayMS+2)*time.Millisecond), func() error { return nil }))\n}\n",
+      "production": "package main\n\nimport (\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype breaker struct {\n\tmu         sync.Mutex\n\tfailures   int\n\tuntil      time.Time\n\tprobe      bool\n\tgeneration int\n}\n\nfunc (b *breaker) call(now time.Time, operation func() error) error {\n\tb.mu.Lock()\n\tif !b.until.IsZero() {\n\t\tif now.Before(b.until) || b.probe {\n\t\t\tb.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"circuit open\")\n\t\t}\n\t\tb.probe = true\n\t\tfmt.Println(\"half-open probe\")\n\t}\n\tgeneration := b.generation\n\tb.mu.Unlock()\n\terr := operation()\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n\tif generation != b.generation {\n\t\treturn err\n\t}\n\tif err == nil {\n\t\tb.failures = 0\n\t\tb.until = time.Time{}\n\t\tb.probe = false\n\t\tfmt.Println(\"closed\")\n\t\treturn nil\n\t}\n\tb.failures++\n\tif b.probe || b.failures >= 2 {\n\t\tb.until = now.Add(time.Duration(delayMS+1) * time.Millisecond)\n\t\tb.probe = false\n\t\tb.generation++\n\t\tfmt.Println(\"opened\")\n\t}\n\treturn err\n}\nfunc main() {\n\tb := new(breaker)\n\tnow := time.Now()\n\tfail := func() error { fmt.Println(\"downstream called\"); return fmt.Errorf(\"dependency unavailable\") }\n\tfor i := 0; i < 3; i++ {\n\t\tfmt.Println(\"result\", b.call(now, fail))\n\t}\n\n\tentered, release := make(chan struct{}), make(chan struct{})\n\tvar wg sync.WaitGroup\n\twg.Add(1)\n\tgo func() {\n\t\tdefer wg.Done()\n\t\tfmt.Println(\"recovery\", b.call(now.Add(time.Duration(delayMS+2)*time.Millisecond), func() error { close(entered); <-release; return nil }))\n\t}()\n\t<-entered\n\tfmt.Println(\"parallel probe\", b.call(now.Add(time.Duration(delayMS+2)*time.Millisecond), func() error { panic(\"second probe admitted\") }))\n\tclose(release)\n\twg.Wait()\n\n}\n",
+      "broken": "package main\n\nimport (\n\t\"fmt\"\n\t\"sync\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype breaker struct {\n\tmu         sync.Mutex\n\tfailures   int\n\tuntil      time.Time\n\tprobe      bool\n\tgeneration int\n}\n\nfunc (b *breaker) call(now time.Time, operation func() error) error {\n\tb.mu.Lock()\n\tif !b.until.IsZero() {\n\t\tif false {\n\t\t\tb.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"circuit open\")\n\t\t}\n\t\tb.probe = true\n\t\tfmt.Println(\"half-open probe\")\n\t}\n\tgeneration := b.generation\n\tb.mu.Unlock()\n\terr := operation()\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n\tif generation != b.generation {\n\t\treturn err\n\t}\n\tif err == nil {\n\t\tb.failures = 0\n\t\tb.until = time.Time{}\n\t\tb.probe = false\n\t\tfmt.Println(\"closed\")\n\t\treturn nil\n\t}\n\tb.failures++\n\tif b.probe || b.failures >= 2 {\n\t\tb.until = now.Add(time.Duration(delayMS+1) * time.Millisecond)\n\t\tb.probe = false\n\t\tb.generation++\n\t\tfmt.Println(\"opened\")\n\t}\n\treturn err\n}\nfunc main() {\n\tb := new(breaker)\n\tnow := time.Now()\n\tfail := func() error { fmt.Println(\"downstream called\"); return fmt.Errorf(\"dependency unavailable\") }\n\tfor i := 0; i < 3; i++ {\n\t\tfmt.Println(\"result\", b.call(now, fail))\n\t}\n\tfmt.Println(\"recovery\", b.call(now.Add(time.Duration(delayMS+2)*time.Millisecond), func() error { return nil }))\n}\n"
+    }
+  },
+  {
+    "id": "saga",
+    "title": "Saga Compensation",
+    "category": "Distributed Workflows",
+    "description": "Coordinate local steps and compensate completed work after a later failure.",
+    "question": "Why is compensation not the same as an ACID rollback?",
+    "answer": "Each step commits separately. Compensation is a new business operation that can fail and may not restore the original world. This orchestrated example compensates in reverse order and joins compensation failures. Durable execution needs persisted progress, idempotency, retry policies, and reconciliation. The broken variant leaves the reservation and charge behind.",
+    "diagram": "reserve → charge → ship fails → refund → release",
+    "prerequisites": [
+      "cancellation"
+    ],
+    "productionNote": "This is a single-process, in-memory simulation of service boundaries, not a durable distributed transaction. The realistic variant surfaces a refund failure and the resulting unresolved charge. A failed apply must define whether it partially committed.",
+    "experiments": [
+      "Compare remaining state after success and failed compensation.",
+      "Make shipping succeed, then make refund fail.",
+      "Design a persisted step record and an idempotent compensation key."
+    ],
+    "exercise": "Run both working and broken variants. Why is compensation not the same as an ACID rollback? Cite console output and source evidence; a race-free trace alone does not prove business correctness.",
+    "references": [
+      "https://learn.microsoft.com/en-us/azure/architecture/patterns/saga"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype step struct {\n\tname  string\n\tapply func() error\n\tundo  func() error\n}\n\nfunc execute(steps []step) error {\n\tcompleted := []step{}\n\tfor _, s := range steps {\n\t\tfmt.Println(\"apply\", s.name)\n\t\tif err := s.apply(); err != nil {\n\t\t\tfor i := len(completed) - 1; i >= 0; i-- {\n\t\t\t\tfmt.Println(\"compensate\", completed[i].name)\n\t\t\t\tif undoErr := completed[i].undo(); undoErr != nil {\n\t\t\t\t\terr = errors.Join(err, undoErr)\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn err\n\t\t}\n\t\tcompleted = append(completed, s)\n\t}\n\treturn nil\n}\nfunc main() {\n\treserved, charged := false, false\n\tsteps := []step{\n\t\t{\"reserve\", func() error { reserved = true; return nil }, func() error { reserved = false; return nil }},\n\t\t{\"charge\", func() error { charged = true; return nil }, func() error { charged = false; return nil }},\n\t\t{\"ship\", func() error { return fmt.Errorf(\"shipping unavailable\") }, func() error { return nil }},\n\t}\n\tfmt.Println(\"saga result\", execute(steps))\n\tfmt.Println(\"remaining reservation\", reserved, \"remaining charge\", charged)\n}\n",
+      "production": "package main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype step struct {\n\tname  string\n\tapply func() error\n\tundo  func() error\n}\n\nfunc execute(steps []step) error {\n\tcompleted := []step{}\n\tfor _, s := range steps {\n\t\tfmt.Println(\"apply\", s.name)\n\t\tif err := s.apply(); err != nil {\n\t\t\tfor i := len(completed) - 1; i >= 0; i-- {\n\t\t\t\tfmt.Println(\"compensate\", completed[i].name)\n\t\t\t\tif undoErr := completed[i].undo(); undoErr != nil {\n\t\t\t\t\terr = errors.Join(err, undoErr)\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn err\n\t\t}\n\t\tcompleted = append(completed, s)\n\t}\n\treturn nil\n}\nfunc main() {\n\treserved, charged := false, false\n\tsteps := []step{\n\t\t{\"reserve\", func() error { reserved = true; return nil }, func() error { reserved = false; return nil }},\n\t\t{\"charge\", func() error { charged = true; return nil }, func() error { return fmt.Errorf(\"refund unavailable: reconciliation required\") }},\n\t\t{\"ship\", func() error { return fmt.Errorf(\"shipping unavailable\") }, func() error { return nil }},\n\t}\n\tfmt.Println(\"saga result\", execute(steps))\n\tfmt.Println(\"remaining reservation\", reserved, \"remaining charge\", charged)\n}\n",
+      "broken": "package main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype step struct {\n\tname  string\n\tapply func() error\n\tundo  func() error\n}\n\nfunc execute(steps []step) error {\n\tcompleted := []step{}\n\tfor _, s := range steps {\n\t\tfmt.Println(\"apply\", s.name)\n\t\tif err := s.apply(); err != nil {\n\t\t\tfor i := -1; i >= 0; i-- {\n\t\t\t\tfmt.Println(\"compensate\", completed[i].name)\n\t\t\t\tif undoErr := completed[i].undo(); undoErr != nil {\n\t\t\t\t\terr = errors.Join(err, undoErr)\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn err\n\t\t}\n\t\tcompleted = append(completed, s)\n\t}\n\treturn nil\n}\nfunc main() {\n\treserved, charged := false, false\n\tsteps := []step{\n\t\t{\"reserve\", func() error { reserved = true; return nil }, func() error { reserved = false; return nil }},\n\t\t{\"charge\", func() error { charged = true; return nil }, func() error { charged = false; return nil }},\n\t\t{\"ship\", func() error { return fmt.Errorf(\"shipping unavailable\") }, func() error { return nil }},\n\t}\n\tfmt.Println(\"saga result\", execute(steps))\n\tfmt.Println(\"remaining reservation\", reserved, \"remaining charge\", charged)\n}\n"
+    }
+  },
+  {
+    "id": "retry-backoff",
+    "title": "Retry With Backoff",
+    "category": "Resilience",
+    "description": "Bound retry attempts, add full jitter, and observe cancellation while waiting.",
+    "question": "When does retrying a request duplicate a side effect?",
+    "answer": "A lost response does not mean the server did nothing. Retry only appropriate transient failures and use an idempotency key for side effects. Full jitter spreads retry timing; a deadline bounds the total budget. The broken variant ignores cancellation and still invokes the operation.",
+    "diagram": "attempt → transient failure → jittered wait → retry",
+    "prerequisites": [
+      "timeout",
+      "cancellation"
+    ],
+    "productionNote": "The realistic variant uses a canceled context to prove no operation is admitted. This demo retries every supplied error; real callers must classify retryable errors and honor server retry hints.",
+    "experiments": [
+      "Compare the number of calls with an already canceled context.",
+      "Make the operation fail permanently and verify the attempt cap.",
+      "Compare repeated traces to see jitter change wait durations."
+    ],
+    "exercise": "Run both working and broken variants. When does retrying a request duplicate a side effect? Cite console output and source evidence; a race-free trace alone does not prove business correctness.",
+    "references": [
+      "https://learn.microsoft.com/en-us/azure/architecture/patterns/retry",
+      "https://pkg.go.dev/context"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"math/rand/v2\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc retry(ctx context.Context, limit int, operation func() error) error {\n\tvar last error\n\tfor attempt := 0; attempt < limit; attempt++ {\n\t\tif err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\tif last = operation(); last == nil {\n\t\t\treturn nil\n\t\t}\n\t\tif attempt+1 == limit {\n\t\t\tbreak\n\t\t}\n\t\tcapDelay := time.Duration(delayMS+1) * time.Millisecond * time.Duration(1<<min(attempt, 4))\n\t\twait := time.Duration(rand.Int64N(int64(capDelay) + 1))\n\t\ttimer := time.NewTimer(wait)\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\ttimer.Stop()\n\t\t\treturn ctx.Err()\n\t\tcase <-timer.C:\n\t\t}\n\t}\n\treturn last\n}\nfunc main() {\n\tctx, cancel := context.WithCancel(context.Background())\n\tdefer cancel()\n\tattempts := 0\n\terr := retry(ctx, 3, func() error {\n\t\tattempts++\n\t\tfmt.Println(\"attempt\", attempts)\n\t\tif attempts < 3 {\n\t\t\treturn fmt.Errorf(\"transient unavailable\")\n\t\t}\n\t\treturn nil\n\t})\n\tfmt.Println(\"result\", err, \"attempts\", attempts)\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"math/rand/v2\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc retry(ctx context.Context, limit int, operation func() error) error {\n\tvar last error\n\tfor attempt := 0; attempt < limit; attempt++ {\n\t\tif err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\tif last = operation(); last == nil {\n\t\t\treturn nil\n\t\t}\n\t\tif attempt+1 == limit {\n\t\t\tbreak\n\t\t}\n\t\tcapDelay := time.Duration(delayMS+1) * time.Millisecond * time.Duration(1<<min(attempt, 4))\n\t\twait := time.Duration(rand.Int64N(int64(capDelay) + 1))\n\t\ttimer := time.NewTimer(wait)\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\ttimer.Stop()\n\t\t\treturn ctx.Err()\n\t\tcase <-timer.C:\n\t\t}\n\t}\n\treturn last\n}\nfunc main() {\n\tctx, cancel := context.WithCancel(context.Background())\n\tdefer cancel()\n\tcancel()\n\tattempts := 0\n\terr := retry(ctx, 3, func() error {\n\t\tattempts++\n\t\tfmt.Println(\"attempt\", attempts)\n\t\tif attempts < 3 {\n\t\t\treturn fmt.Errorf(\"transient unavailable\")\n\t\t}\n\t\treturn nil\n\t})\n\tfmt.Println(\"result\", err, \"attempts\", attempts)\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"math/rand/v2\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc retry(ctx context.Context, limit int, operation func() error) error {\n\tvar last error\n\tfor attempt := 0; attempt < limit; attempt++ {\n\n\t\tif last = operation(); last == nil {\n\t\t\treturn nil\n\t\t}\n\t\tif attempt+1 == limit {\n\t\t\tbreak\n\t\t}\n\t\tcapDelay := time.Duration(delayMS+1) * time.Millisecond * time.Duration(1<<min(attempt, 4))\n\t\twait := time.Duration(rand.Int64N(int64(capDelay) + 1))\n\t\ttimer := time.NewTimer(wait)\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\ttimer.Stop()\n\t\tcase <-timer.C:\n\t\t}\n\t}\n\treturn last\n}\nfunc main() {\n\tctx, cancel := context.WithCancel(context.Background())\n\tdefer cancel()\n\tcancel()\n\tattempts := 0\n\terr := retry(ctx, 3, func() error {\n\t\tattempts++\n\t\tfmt.Println(\"attempt\", attempts)\n\t\tif attempts < 3 {\n\t\t\treturn fmt.Errorf(\"transient unavailable\")\n\t\t}\n\t\treturn nil\n\t})\n\tfmt.Println(\"result\", err, \"attempts\", attempts)\n}\n"
+    }
+  },
+  {
+    "id": "bulkhead",
+    "title": "Bulkhead Isolation",
+    "category": "Resilience",
+    "description": "Separate admission capacity so a saturated dependency cannot consume every slot.",
+    "question": "How is a bulkhead different from a single global semaphore?",
+    "answer": "A global limit bounds total concurrency but permits one dependency to occupy all capacity. Separate pools reserve capacity for independent workloads. The broken variant shares the pool, so a healthy dependency is rejected while the slow dependency is saturated.",
+    "diagram": "slow requests → pool A | healthy requests → pool B",
+    "prerequisites": [
+      "semaphore",
+      "waitgroup"
+    ],
+    "productionNote": "The example deterministically saturates one pool before checking the other. The realistic variant also demonstrates rejection under healthy-pool saturation. Production sizing must consider shared CPU, memory, queues, and downstream limits.",
+    "experiments": [
+      "Change workers and count admissions.",
+      "Compare healthy admission in the broken variant.",
+      "Decide when overload should reject, queue with a bound, or degrade."
+    ],
+    "exercise": "Run both working and broken variants. How is a bulkhead different from a single global semaphore? Cite console output and source evidence; a race-free trace alone does not prove business correctness.",
+    "references": [
+      "https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc admit(pool chan struct{}, name string) bool {\n\tselect {\n\tcase pool <- struct{}{}:\n\t\tfmt.Println(name, \"admitted\")\n\t\treturn true\n\tdefault:\n\t\tfmt.Println(name, \"rejected\")\n\t\treturn false\n\t}\n}\nfunc main() {\n\tslowPool, healthyPool := make(chan struct{}, workers), make(chan struct{}, workers)\n\trelease := make(chan struct{})\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < workers; i++ {\n\t\tadmit(slowPool, \"slow\")\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); defer func() { <-slowPool }(); <-release }()\n\t}\n\tadmit(slowPool, \"extra slow\")\n\tif admit(healthyPool, \"healthy\") {\n\t\t<-healthyPool\n\t\tfmt.Println(\"healthy completed\")\n\t}\n\tclose(release)\n\twg.Wait()\n}\n",
+      "production": "package main\n\nimport (\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc admit(pool chan struct{}, name string) bool {\n\tselect {\n\tcase pool <- struct{}{}:\n\t\tfmt.Println(name, \"admitted\")\n\t\treturn true\n\tdefault:\n\t\tfmt.Println(name, \"rejected\")\n\t\treturn false\n\t}\n}\nfunc main() {\n\tslowPool, healthyPool := make(chan struct{}, workers), make(chan struct{}, workers)\n\trelease := make(chan struct{})\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < workers; i++ {\n\t\tadmit(slowPool, \"slow\")\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); defer func() { <-slowPool }(); <-release }()\n\t}\n\tadmit(slowPool, \"extra slow\")\n\tif admit(healthyPool, \"healthy\") {\n\t\t<-healthyPool\n\t\tfmt.Println(\"healthy completed\")\n\t}\n\tfor i := 0; i < workers+1; i++ {\n\t\tadmit(healthyPool, \"healthy burst\")\n\t}\n\tclose(release)\n\twg.Wait()\n}\n",
+      "broken": "package main\n\nimport (\n\t\"fmt\"\n\t\"sync\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\nfunc admit(pool chan struct{}, name string) bool {\n\tselect {\n\tcase pool <- struct{}{}:\n\t\tfmt.Println(name, \"admitted\")\n\t\treturn true\n\tdefault:\n\t\tfmt.Println(name, \"rejected\")\n\t\treturn false\n\t}\n}\nfunc main() {\n\tslowPool, healthyPool := make(chan struct{}, workers), make(chan struct{}, workers)\n\thealthyPool = slowPool\n\trelease := make(chan struct{})\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < workers; i++ {\n\t\tadmit(slowPool, \"slow\")\n\t\twg.Add(1)\n\t\tgo func() { defer wg.Done(); defer func() { <-slowPool }(); <-release }()\n\t}\n\tadmit(slowPool, \"extra slow\")\n\tif admit(healthyPool, \"healthy\") {\n\t\t<-healthyPool\n\t\tfmt.Println(\"healthy completed\")\n\t}\n\tclose(release)\n\twg.Wait()\n}\n"
+    }
+  },
+  {
+    "id": "strategy",
+    "title": "Strategy Functions",
+    "category": "Go Design Patterns",
+    "description": "Inject interchangeable behavior using a function instead of a class hierarchy.",
+    "question": "Why is choosing a strategy at the call boundary useful for testing?",
+    "answer": "The caller selects behavior explicitly, so each algorithm and its wiring can be tested independently. A function suffices for stateless behavior; an interface is useful when behavior has multiple operations or owns state. The broken variant accepts the strategy but always calls total, producing a wrong largest result.",
+    "diagram": "caller → selected function → result",
+    "prerequisites": [],
+    "productionNote": "The realistic variant selects from a named registry and rejects unknown choices. Strategy is an application design pattern; it creates no goroutine or scheduling guarantee.",
+    "experiments": [
+      "Implement a minimum strategy.",
+      "Add a test with all-negative values.",
+      "Compare expected largest output 6 against the broken variant output 12."
+    ],
+    "exercise": "Run both working and broken variants. Why is choosing a strategy at the call boundary useful for testing? Cite console output and source evidence; a race-free trace alone does not prove business correctness.",
+    "references": [
+      "https://go.dev/doc/effective_go#functions",
+      "https://go.dev/ref/spec#Function_types"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype strategy func([]int) int\n\nfunc total(values []int) int {\n\tsum := 0\n\tfor _, v := range values {\n\t\tsum += v\n\t}\n\treturn sum\n}\nfunc largest(values []int) int {\n\tif len(values) == 0 {\n\t\treturn 0\n\t}\n\tresult := values[0]\n\tfor _, v := range values {\n\t\tif v > result {\n\t\t\tresult = v\n\t\t}\n\t}\n\treturn result\n}\nfunc summarize(values []int, choose strategy) int { return choose(values) }\nfunc main() {\n\tvalues := []int{2, 4, 6}\n\tfmt.Println(\"total\", summarize(values, total))\n\tfmt.Println(\"largest\", summarize(values, largest))\n}\n",
+      "production": "package main\n\nimport (\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype strategy func([]int) int\n\nfunc total(values []int) int {\n\tsum := 0\n\tfor _, v := range values {\n\t\tsum += v\n\t}\n\treturn sum\n}\nfunc largest(values []int) int {\n\tif len(values) == 0 {\n\t\treturn 0\n\t}\n\tresult := values[0]\n\tfor _, v := range values {\n\t\tif v > result {\n\t\t\tresult = v\n\t\t}\n\t}\n\treturn result\n}\nfunc summarize(values []int, choose strategy) int { return choose(values) }\nfunc main() {\n\tregistry := map[string]strategy{\"total\": total, \"largest\": largest}\n\tfor _, name := range []string{\"total\", \"missing\"} {\n\t\tfn, ok := registry[name]\n\t\tif !ok {\n\t\t\tfmt.Println(\"unknown strategy\", name)\n\t\t\tcontinue\n\t\t}\n\t\tfmt.Println(name, fn([]int{2, 4, 6}))\n\t}\n\tvalues := []int{2, 4, 6}\n\tfmt.Println(\"total\", summarize(values, total))\n\tfmt.Println(\"largest\", summarize(values, largest))\n}\n",
+      "broken": "package main\n\nimport (\n\t\"fmt\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype strategy func([]int) int\n\nfunc total(values []int) int {\n\tsum := 0\n\tfor _, v := range values {\n\t\tsum += v\n\t}\n\treturn sum\n}\nfunc largest(values []int) int {\n\tif len(values) == 0 {\n\t\treturn 0\n\t}\n\tresult := values[0]\n\tfor _, v := range values {\n\t\tif v > result {\n\t\t\tresult = v\n\t\t}\n\t}\n\treturn result\n}\nfunc summarize(values []int, choose strategy) int { return total(values) }\nfunc main() {\n\tvalues := []int{2, 4, 6}\n\tfmt.Println(\"total\", summarize(values, total))\n\tfmt.Println(\"largest\", summarize(values, largest))\n}\n"
+    }
+  },
+  {
+    "id": "decorator",
+    "title": "Decorator Middleware",
+    "category": "Go Design Patterns",
+    "description": "Compose timing and deadline behavior around the same operation contract.",
+    "question": "What happens if middleware loses the error or fails to forward the derived context?",
+    "answer": "Wrappers must preserve the operation contract. This deadline is cooperative: work must observe the derived context. Wrapper order changes what is measured. The broken variant swallows the deadline error and tells the caller it succeeded.",
+    "diagram": "caller → timing → deadline → operation",
+    "prerequisites": [
+      "timeout",
+      "cancellation"
+    ],
+    "productionNote": "The realistic variant checks error identity with errors.Is. No wrapper can forcibly stop an operation that ignores cancellation. Timer measurement includes instrumentation and scheduling overhead.",
+    "experiments": [
+      "Reverse timing and deadline wrappers and explain the boundary.",
+      "Remove context observation from work and inspect the timeout limitation.",
+      "Repair swallowed errors without losing timing output."
+    ],
+    "exercise": "Run both working and broken variants. What happens if middleware loses the error or fails to forward the derived context? Cite console output and source evidence; a race-free trace alone does not prove business correctness.",
+    "references": [
+      "https://pkg.go.dev/context",
+      "https://go.dev/blog/error-handling-and-go"
+    ],
+    "variants": {
+      "minimal": "package main\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype operation func(context.Context) error\n\nfunc measured(next operation) operation {\n\treturn func(ctx context.Context) error {\n\t\tstart := time.Now()\n\t\tdefer func() { fmt.Println(\"elapsed\", time.Since(start)) }()\n\t\treturn next(ctx)\n\t}\n}\nfunc bounded(next operation) operation {\n\treturn func(ctx context.Context) error {\n\t\tctx, cancel := context.WithTimeout(ctx, time.Duration(delayMS+1)*time.Millisecond)\n\t\tdefer cancel()\n\t\treturn next(ctx)\n\t}\n}\nfunc main() {\n\twork := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }\n\terr := measured(bounded(work))(context.Background())\n\tfmt.Println(\"caller received\", err, \"deadline\", errors.Is(err, context.DeadlineExceeded))\n}\n",
+      "production": "package main\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype operation func(context.Context) error\n\nfunc measured(next operation) operation {\n\treturn func(ctx context.Context) error {\n\t\tstart := time.Now()\n\t\tdefer func() { fmt.Println(\"elapsed\", time.Since(start)) }()\n\t\treturn next(ctx)\n\t}\n}\nfunc bounded(next operation) operation {\n\treturn func(ctx context.Context) error {\n\t\tctx, cancel := context.WithTimeout(ctx, time.Duration(delayMS+1)*time.Millisecond)\n\t\tdefer cancel()\n\t\treturn next(ctx)\n\t}\n}\nfunc main() {\n\twork := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }\n\terr := measured(bounded(work))(context.Background())\n\tif !errors.Is(err, context.DeadlineExceeded) {\n\t\tpanic(\"deadline contract lost\")\n\t}\n\tfmt.Println(\"deadline preserved\", err)\n}\n",
+      "broken": "package main\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"time\"\n)\n\nconst jobs = 8\nconst workers = 3\nconst buffer = 2\nconst delayMS = 8\n\ntype operation func(context.Context) error\n\nfunc measured(next operation) operation {\n\treturn func(ctx context.Context) error {\n\t\tstart := time.Now()\n\t\tdefer func() { fmt.Println(\"elapsed\", time.Since(start)) }()\n\t\t_ = next(ctx)\n\t\treturn nil\n\t}\n}\nfunc bounded(next operation) operation {\n\treturn func(ctx context.Context) error {\n\t\tctx, cancel := context.WithTimeout(ctx, time.Duration(delayMS+1)*time.Millisecond)\n\t\tdefer cancel()\n\t\treturn next(ctx)\n\t}\n}\nfunc main() {\n\twork := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }\n\terr := measured(bounded(work))(context.Background())\n\tfmt.Println(\"caller received\", err, \"deadline\", errors.Is(err, context.DeadlineExceeded))\n}\n"
+    }
+  }
+]

@@ -30,6 +30,7 @@ jobs:
         run: |
           out=$RUNNER_TEMP/out
           if git fetch -q --depth=1 origin stargazers && git show FETCH_HEAD:stargazers.svg | cmp -s - "$out/stargazers.svg"; then exit 0; fi
+          echo '{"git":{"deploymentEnabled":false}}' > "$out/vercel.json"
           cd "$out"
           git init -q -b stargazers
           git config user.name 'github-actions[bot]'

@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/atharvamhaske/gofunc/internal/analysis"
 	"github.com/atharvamhaske/gofunc/internal/experiment"
@@ -38,6 +43,10 @@ func run(ctx context.Context, args []string) error {
 		return inspectTerminal(ctx, args[1:])
 	case "app":
 		return openLab(args[1:])
+	case "open":
+		return openCapture(args[1:])
+	case "demo":
+		return workerPoolDemo(ctx, args[1:])
 	case "diff":
 		return diffCaptures(args[1:], os.Stdout)
 	case "labs":
@@ -81,6 +90,8 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
+	case "serve":
+		return serve(ctx, args[1:])
 	case "mcp":
 		return serveMCP(ctx)
 	case "attach":
@@ -139,4 +150,57 @@ func emitReport(r *experiment.Report) error {
 		return errors.New("experiment failed; see error and output in JSON report")
 	}
 	return nil
+}
+func serve(ctx context.Context, args []string) error {
+	set := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := set.String("addr", "127.0.0.1:7070", "listen address")
+	static := set.String("static", "dist", "static web directory")
+	allowedOrigin := set.String("allow-origin", "", "pair local execution with this exact HTTPS website origin")
+	hosted := set.Bool("hosted", false, "isolated curated labs only")
+	image := set.String("image", "gofunc-sandbox:local", "sandbox Docker image")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	if !*hosted && !strings.HasPrefix(*addr, "127.0.0.1:") && !strings.HasPrefix(*addr, "localhost:") {
+		return errors.New("local execution server must bind to loopback")
+	}
+	if *hosted && *allowedOrigin != "" {
+		return errors.New("allow-origin is for a local runner, not hosted mode")
+	}
+	cfg := server.Config{StaticDir: *static, Hosted: *hosted, Image: *image}
+	if *hosted {
+		cfg.Token, cfg.AllowedOrigin = os.Getenv("GOFUNC_INVITE_TOKEN"), os.Getenv("GOFUNC_ALLOWED_ORIGIN")
+	} else if *allowedOrigin != "" {
+		cfg.AllowedOrigin = *allowedOrigin
+		var token [32]byte
+		if _, err := rand.Read(token[:]); err != nil {
+			return err
+		}
+		cfg.Token = hex.EncodeToString(token[:])
+	}
+	handler, err := server.Handler(cfg)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	if !cfg.Hosted && interactiveTerminal() {
+		return serveInteractive(ctx, srv, cfg)
+	}
+	if !cfg.Hosted && cfg.Token != "" {
+		fmt.Fprintln(os.Stderr, "Paired website:", cfg.AllowedOrigin)
+		fmt.Fprintln(os.Stderr, "Session token (paste into Runner settings):", cfg.Token)
+		fmt.Fprintln(os.Stderr, "Stopping this runner revokes the token. Only run code you trust.")
+	}
+	fmt.Fprintln(os.Stderr, "gofunc listening on http://"+*addr+" (hosted="+strconv.FormatBool(*hosted)+")")
+	err = srv.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }

@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { testRender } from '@opentui/react/test-utils';
 import { act } from 'react';
 import { TerminalApp } from './app';
-import type { Lab } from './model';
+import type { Lab } from '../web/src/model';
 
 test('OpenTUI renders catalog and changes tooling modes',async()=>{
   const catalog=await Bun.file(new URL('../internal/labs/catalog.json',import.meta.url)).json() as Lab[];

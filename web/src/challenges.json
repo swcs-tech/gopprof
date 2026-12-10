@@ -1,0 +1,274 @@
+[
+  {
+    "id": "fly-1",
+    "title": "Echo",
+    "path": "",
+    "url": "https://fly.io/dist-sys/1/",
+    "track": "Fly.io",
+    "category": "Protocol basics"
+  },
+  {
+    "id": "fly-2",
+    "title": "Unique ID Generation",
+    "path": "",
+    "url": "https://fly.io/dist-sys/2/",
+    "track": "Fly.io",
+    "category": "Availability"
+  },
+  {
+    "id": "fly-3a",
+    "title": "Single-Node Broadcast",
+    "path": "",
+    "url": "https://fly.io/dist-sys/3a/",
+    "track": "Fly.io",
+    "category": "Broadcast"
+  },
+  {
+    "id": "fly-3b",
+    "title": "Multi-Node Broadcast",
+    "path": "",
+    "url": "https://fly.io/dist-sys/3b/",
+    "track": "Fly.io",
+    "category": "Broadcast"
+  },
+  {
+    "id": "fly-3c",
+    "title": "Fault Tolerant Broadcast",
+    "path": "",
+    "url": "https://fly.io/dist-sys/3c/",
+    "track": "Fly.io",
+    "category": "Broadcast"
+  },
+  {
+    "id": "fly-3d",
+    "title": "Efficient Broadcast, Part I",
+    "path": "",
+    "url": "https://fly.io/dist-sys/3d/",
+    "track": "Fly.io",
+    "category": "Broadcast"
+  },
+  {
+    "id": "fly-3e",
+    "title": "Efficient Broadcast, Part II",
+    "path": "",
+    "url": "https://fly.io/dist-sys/3e/",
+    "track": "Fly.io",
+    "category": "Broadcast"
+  },
+  {
+    "id": "fly-4",
+    "title": "Grow-Only Counter",
+    "path": "",
+    "url": "https://fly.io/dist-sys/4/",
+    "track": "Fly.io",
+    "category": "Counters"
+  },
+  {
+    "id": "fly-5a",
+    "title": "Single-Node Kafka-Style Log",
+    "path": "",
+    "url": "https://fly.io/dist-sys/5a/",
+    "track": "Fly.io",
+    "category": "Replicated logs"
+  },
+  {
+    "id": "fly-5b",
+    "title": "Multi-Node Kafka-Style Log",
+    "path": "",
+    "url": "https://fly.io/dist-sys/5b/",
+    "track": "Fly.io",
+    "category": "Replicated logs"
+  },
+  {
+    "id": "fly-5c",
+    "title": "Efficient Kafka-Style Log",
+    "path": "",
+    "url": "https://fly.io/dist-sys/5c/",
+    "track": "Fly.io",
+    "category": "Replicated logs"
+  },
+  {
+    "id": "fly-6a",
+    "title": "Single-Node Transactions",
+    "path": "",
+    "url": "https://fly.io/dist-sys/6a/",
+    "track": "Fly.io",
+    "category": "Transactions"
+  },
+  {
+    "id": "fly-6b",
+    "title": "Read Uncommitted Transactions",
+    "path": "",
+    "url": "https://fly.io/dist-sys/6b/",
+    "track": "Fly.io",
+    "category": "Transactions"
+  },
+  {
+    "id": "fly-6c",
+    "title": "Read Committed Transactions",
+    "path": "",
+    "url": "https://fly.io/dist-sys/6c/",
+    "track": "Fly.io",
+    "category": "Transactions"
+  },
+  {
+    "id": "kata-01",
+    "title": "The Fail-Fast Data Aggregator",
+    "path": "01-context-cancellation-concurrency/01-concurrent-aggregator",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/01-concurrent-aggregator",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-03",
+    "title": "Graceful Shutdown Server",
+    "path": "01-context-cancellation-concurrency/03-graceful-shutdown-server",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/03-graceful-shutdown-server",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-05",
+    "title": "Context-Aware Error Propagator",
+    "path": "01-context-cancellation-concurrency/05-context-aware-error-propagator",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/05-context-aware-error-propagator",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-07",
+    "title": "The Rate-Limited Fan-Out Client",
+    "path": "01-context-cancellation-concurrency/07-rate-limited-fanout",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/07-rate-limited-fanout",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-09",
+    "title": "The Cache Stampede Shield (singleflight TTL)",
+    "path": "01-context-cancellation-concurrency/09-single-flight-ttl-cache",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/09-single-flight-ttl-cache",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-10",
+    "title": "Worker Pool with Backpressure and errors.Join",
+    "path": "01-context-cancellation-concurrency/10-worker-pool-errors-join",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/10-worker-pool-errors-join",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-14",
+    "title": "The Leak-Free Scheduler",
+    "path": "01-context-cancellation-concurrency/14-leak-free-scheduler",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/14-leak-free-scheduler",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-17",
+    "title": "Context-Aware Channel Sender (No Leaked Producers)",
+    "path": "01-context-cancellation-concurrency/17-context-aware-channel-sender",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/01-context-cancellation-concurrency/17-context-aware-channel-sender",
+    "track": "go-kata",
+    "category": "context cancellation concurrency"
+  },
+  {
+    "id": "kata-02",
+    "title": "Concurrent Map with Sharded Locks",
+    "path": "02-performance-allocation/02-concurrent-map-with-sharded-locks",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/02-performance-allocation/02-concurrent-map-with-sharded-locks",
+    "track": "go-kata",
+    "category": "performance allocation"
+  },
+  {
+    "id": "kata-04",
+    "title": "Zero-Allocation JSON Parser",
+    "path": "02-performance-allocation/04-zero-allocation-json-parser",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/02-performance-allocation/04-zero-allocation-json-parser",
+    "track": "go-kata",
+    "category": "performance allocation"
+  },
+  {
+    "id": "kata-11",
+    "title": "NDJSON Stream Reader (Long Lines)",
+    "path": "02-performance-allocation/11-ndjson-stream-reader",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/02-performance-allocation/11-ndjson-stream-reader",
+    "track": "go-kata",
+    "category": "performance allocation"
+  },
+  {
+    "id": "kata-12",
+    "title": "sync.Pool Buffer Middleware",
+    "path": "02-performance-allocation/12-sync-pool-buffer-middleware",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/02-performance-allocation/12-sync-pool-buffer-middleware",
+    "track": "go-kata",
+    "category": "performance allocation"
+  },
+  {
+    "id": "kata-06",
+    "title": "Interface-Based Middleware Chain",
+    "path": "03-http-middleware/06-interface-based-middleware-chain",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/03-http-middleware/06-interface-based-middleware-chain",
+    "track": "go-kata",
+    "category": "http middleware"
+  },
+  {
+    "id": "kata-16",
+    "title": "HTTP Client Hygiene Wrapper",
+    "path": "03-http-middleware/16-http-client-hygiene",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/03-http-middleware/16-http-client-hygiene",
+    "track": "go-kata",
+    "category": "http middleware"
+  },
+  {
+    "id": "kata-08",
+    "title": "Retry Policy That Respects Context",
+    "path": "04-errors-semantics/08-retry-backoff-policy",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/04-errors-semantics/08-retry-backoff-policy",
+    "track": "go-kata",
+    "category": "errors semantics"
+  },
+  {
+    "id": "kata-19",
+    "title": "The Cleanup Chain (defer + LIFO + Error Preservation)",
+    "path": "04-errors-semantics/19-defer-cleanup-chain",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/04-errors-semantics/19-defer-cleanup-chain",
+    "track": "go-kata",
+    "category": "errors semantics"
+  },
+  {
+    "id": "kata-20",
+    "title": "The \u201cnil != nil\u201d Interface Trap (Typed nil Errors)",
+    "path": "04-errors-semantics/20-nil-interface-gotcha",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/04-errors-semantics/20-nil-interface-gotcha",
+    "track": "go-kata",
+    "category": "errors semantics"
+  },
+  {
+    "id": "kata-13",
+    "title": "Filesystem-Agnostic Config Loader (io/fs)",
+    "path": "05-filesystems-packaging/13-iofs-config-loader",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/05-filesystems-packaging/13-iofs-config-loader",
+    "track": "go-kata",
+    "category": "filesystems packaging"
+  },
+  {
+    "id": "kata-18",
+    "title": "embed.FS Dev/Prod Switch",
+    "path": "05-filesystems-packaging/18-embedfs-dev-prod-switch",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/05-filesystems-packaging/18-embedfs-dev-prod-switch",
+    "track": "go-kata",
+    "category": "filesystems packaging"
+  },
+  {
+    "id": "kata-15",
+    "title": "Go Test Harness (Subtests, Parallel, Fuzz)",
+    "path": "06-testing-quality/15-testing-parallel-fuzz-harness",
+    "url": "https://github.com/MedUnes/go-kata/tree/master/06-testing-quality/15-testing-parallel-fuzz-harness",
+    "track": "go-kata",
+    "category": "testing quality"
+  }
+]

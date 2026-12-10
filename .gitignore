@@ -3,12 +3,17 @@
 *.test
 node_modules/
 dist/
+web/public/trace.wasm
+web/public/wasm_exec.js
 .gofunc/
 
 /client.trace
 /server.trace
 
+.vercel/
+.vercel
 .env*
 
 /aeo/
 /.goreleaser/
+/lab-ui/

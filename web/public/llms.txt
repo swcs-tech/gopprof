@@ -1,0 +1,33 @@
+# gofunc
+
+> gofunc is a free, open source Go runtime laboratory and Golang visualizer. Capture a Go workload from the command line, then follow its goroutines, execution trace, heap growth, garbage collection, and pprof call stacks in the browser or the terminal. It helps developers learn Go concurrency and debug real programs.
+
+gofunc is MIT licensed and runs on macOS and Linux. Install it with `brew install atharvamhaske/tap/gofunc` or `go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest`. The hosted lab opens Go execution traces (`.trace`, `.out`) and pprof profiles (`.pprof`, `.prof`) in the browser without uploading them. `gofunc attach` captures a running service through net/http/pprof, and `gofunc mcp` is an MCP server for AI assistants.
+
+The full text of every page, the 46 labs with their answers, comparisons with go tool trace and gotraceui, and known limits are in [llms-full.txt](https://gofunc.xyz/llms-full.txt).
+
+## Lab
+
+- [Go runtime laboratory](https://gofunc.xyz/lab): run Go concurrency experiments or import a capture
+- [Goroutine timeline](https://gofunc.xyz/lab/timeline): goroutine states, blocking, and wait reasons from runtime/trace
+- [Go scheduler G-M-P](https://gofunc.xyz/lab/scheduler): goroutines on processors and OS threads
+- [Go memory and GC](https://gofunc.xyz/lab/memory): heap growth, allocations, and garbage collector cycles
+- [pprof flamegraph viewer](https://gofunc.xyz/lab/profiles): CPU and memory profiles with flat and cumulative weights
+- [Go escape analysis and inlining](https://gofunc.xyz/lab/compiler): compiler decisions, assembly, and SSA
+- [Compare Go traces](https://gofunc.xyz/lab/compare): elapsed time and wait reasons across two runs
+- [Learn Go concurrency](https://gofunc.xyz/lab/learn): 46 predict-first labs, each at its own URL such as [Worker Pool](https://gofunc.xyz/labs/worker-pool), [Deadlock](https://gofunc.xyz/labs/deadlock) and [Goroutine Leak](https://gofunc.xyz/labs/goroutine-leak)
+- [Go concurrency challenges](https://gofunc.xyz/lab/challenges): Fly.io Gossip Glomers and Go Katas, each at its own URL such as [Gossip Glomers Echo](https://gofunc.xyz/challenges/gossip-glomers-echo)
+- [Go interview practice](https://gofunc.xyz/lab/interview): concurrency and runtime questions
+
+## Guides
+
+- [gofunc vs go tool trace](https://gofunc.xyz/vs/go-tool-trace): a go tool trace alternative compared feature by feature, with when to pick each
+- [gofunc vs Gotraceui](https://gofunc.xyz/vs/gotraceui): browser lab or native desktop trace viewer
+
+## Docs
+
+- [Install the gofunc CLI](https://gofunc.xyz/local)
+- [MCP server for AI assistants](https://gofunc.xyz/mcp): run labs, attach to services, inspect traces and pprof, diff runs
+- [Source code and README](https://github.com/atharvamhaske/gofunc)
+- [Technical reference](https://github.com/atharvamhaske/gofunc/blob/main/docs/REFERENCE.md)
+- [Setup guide](https://github.com/atharvamhaske/gofunc/blob/main/docs/RUNBOOK.md)

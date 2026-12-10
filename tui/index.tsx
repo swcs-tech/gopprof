@@ -2,8 +2,8 @@ import { createCliRenderer } from '@opentui/core';
 import { createRoot } from '@opentui/react';
 import { resolve } from 'node:path';
 import { TerminalApp } from './app';
-import { importJSON, modes } from './model';
-import type { Lab, Report } from './model';
+import { importJSON, modes } from '../web/src/model';
+import type { Lab, Report } from '../web/src/model';
 
 const exe=process.platform==='win32'?'.exe':'';
 const binary=process.env.GOFUNC_BIN??resolve(import.meta.dir,`../bin/gofunc${exe}`);

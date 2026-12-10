@@ -1,0 +1,14 @@
+FROM golang:1.26.5-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY internal ./internal
+COPY cmd/gofunc ./cmd/gofunc
+RUN go build -o /usr/local/bin/gofunc ./cmd/gofunc
+FROM golang:1.26.5-bookworm
+COPY --from=build /usr/local/bin/gofunc /usr/local/bin/gofunc
+COPY --from=build /go/pkg/mod /go/pkg/mod
+ENV GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOCACHE=/tmp/gocache HOME=/tmp
+USER 65534:65534
+WORKDIR /tmp
+ENTRYPOINT ["gofunc"]
