@@ -6,16 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": [
-      "web/**",
-      "waitlist/**",
-      "scripts/**",
-      "vite.config.ts",
-      "package.json",
-      "vercel.json",
-      "biome.json",
-      "!web/public"
-    ]
+    "includes": ["scripts/**", "package.json", "biome.json"]
   },
   "formatter": {
     "indentStyle": "space",
@@ -28,28 +19,11 @@
       "jsxQuoteStyle": "double"
     }
   },
-  "css": {
-    "parser": {
-      "tailwindDirectives": true
-    },
-    "formatter": {
-      "enabled": true
-    }
-  },
-  "html": {
-    "formatter": {
-      "enabled": true
-    }
-  },
   "linter": {
     "rules": {
       "preset": "recommended",
       "style": {
-        "noDescendingSpecificity": "off",
         "noNonNullAssertion": "off"
-      },
-      "complexity": {
-        "noImportantStyles": "off"
       },
       "suspicious": {
         "noArrayIndexKey": "off"

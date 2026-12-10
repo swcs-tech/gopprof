@@ -45,19 +45,15 @@ jobs:
           version: v2.15.0
       - run: shellcheck install.sh scripts/install_test.sh
 
-  web:
+  tui:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun run check:web
+      - run: bun run check
       - run: bun run check:tui
-      - run: bun test tui/app.test.tsx web/src/model.test.ts
-      - run: make web
+      - run: bun run test
 
   release:
     runs-on: ubuntu-latest
@@ -68,7 +64,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - uses: oven-sh/setup-bun@v2
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: '~> v2'

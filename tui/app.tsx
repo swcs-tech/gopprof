@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { SyntaxStyle, type TextareaRenderable } from '@opentui/core';
 import { useKeyboard, useRenderer, useTerminalDimensions } from '@opentui/react';
 import { mkdir } from 'node:fs/promises';
-import type { Event, Lab, Report } from '../web/src/model';
+import type { Event, Lab, Report } from './model';
 
-import { modes } from '../web/src/model';
+import { modes } from './model';
 const variants=['minimal','production','broken'];
 const colors={bg:'#111318',panel:'#1e293b',border:'#475569',text:'#e2e8f0',muted:'#94a3b8',accent:'#93c5fd'};
 const syntax=SyntaxStyle.fromStyles({keyword:{fg:'#c4b5fd'},string:{fg:'#fcd34d'},comment:{fg:'#94a3b8'},function:{fg:'#93c5fd'},number:{fg:'#fdba74'},default:{fg:colors.text}});

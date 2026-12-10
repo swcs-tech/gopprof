@@ -12,15 +12,12 @@ import (
 
 const helpText = `gofunc
 
-  serve [-addr 127.0.0.1:7070] [-static dist] [-allow-origin https://your-site.vercel.app]
   labs
   lab <id> [-variant minimal|production|broken] [-mode trace|profile|race]
   <mode> [-dir path] [-entry .] [-timeout 120000] [-- go run .]
   tool [-dir path] -- <tool-name> [arguments]
   tui [capture.json]  (inspect a trace or capture Worker Pool)
   app [capture.json]  (the same capture in a native window)
-  demo worker-pool [-no-browser]
-  open [-out viewer.html] <capture.json>
   diff [-markdown] <before.json> <after.json>
   inspect <trace or pprof file>
   attach [-seconds 5] <host:port>  (capture a running service through net/http/pprof)
@@ -46,7 +43,7 @@ Toolexec uses the built-in audit wrapper and exports its invocation log.
 Bench uses existing benchmarks, three samples, and 100ms per benchmark.
 Coverage exports coverage.out. Metrics exports runtime/metrics as metrics.json.
 Fuzz runs one existing target for two seconds; use -entry for its package.
-OpenTUI source editor and full lab catalog: make tui
+OpenTUI source editor: make tui
 All experiment commands emit a JSON report. Local execution trusts supplied code.`
 
 func printHelp(w io.Writer) error {

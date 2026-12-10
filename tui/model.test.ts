@@ -10,26 +10,6 @@ test('durations keep units', () => {
   expect(waitingTime()).toBe(0);
 });
 
-import { profileTree } from './flamegraph';
-
-test('flamegraph combines root-first sample paths without double counting', () => {
-  const root = profileTree(
-    {
-      types: ['cpu'],
-      units: ['ns'],
-      total: [10],
-      functions: [],
-      samples: [
-        { stack: ['leaf', 'main'], values: [4] },
-        { stack: ['other', 'main'], values: [6] },
-      ],
-    },
-    0,
-  );
-  expect(root.value).toBe(10);
-  expect(root.children.get('main')?.value).toBe(10);
-  expect(root.children.get('main')?.children.get('leaf')?.value).toBe(4);
-});
 test('malformed profile reports are rejected before rendering', () => {
   expect(() =>
     importJSON({

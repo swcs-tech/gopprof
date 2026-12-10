@@ -1,16 +1,15 @@
 #!/bin/sh
-# Install the gofunc CLI and its lab-ui assets on Linux or macOS without sudo.
+# Install the gofunc CLI on Linux or macOS without sudo.
 #
 #   curl -fsSL https://raw.githubusercontent.com/atharvamhaske/gofunc/main/install.sh | sh
 #
 # GOFUNC_VERSION  release to install, such as v0.2.1 (default: latest)
-# GOFUNC_PREFIX   install root (default: ~/.local); uses bin/ and share/gofunc/
+# GOFUNC_PREFIX   install root (default: ~/.local); the binary goes in bin/
 set -eu
 
 releases=${GOFUNC_RELEASES:-https://github.com/atharvamhaske/gofunc/releases}
 prefix=${GOFUNC_PREFIX:-$HOME/.local}
 bin_dir=$prefix/bin
-share_dir=$prefix/share/gofunc
 
 fail() {
 	printf 'gofunc install: %s\n' "$*" >&2
@@ -72,21 +71,16 @@ actual=$(sha256 "$tmp/$name.tar.gz")
 
 tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
 src=$tmp/$name
-[ -f "$src/gofunc" ] && [ -f "$src/lab-ui/index.html" ] || fail "$name.tar.gz is missing gofunc or lab-ui"
+[ -f "$src/gofunc" ] || fail "$name.tar.gz is missing gofunc"
 
 previous=
 if [ -x "$bin_dir/gofunc" ]; then previous=$("$bin_dir/gofunc" version 2>/dev/null || true); fi
 
-# Stage beside the targets and rename into place, so a failed copy leaves the old install working.
-mkdir -p "$bin_dir" "$share_dir"
-rm -rf "$share_dir/.lab-ui.new" "$share_dir/.lab-ui.old"
+# Stage beside the target and rename it into place, so a failed copy leaves the old install working.
+mkdir -p "$bin_dir"
 cp "$src/gofunc" "$bin_dir/.gofunc.new"
 chmod 755 "$bin_dir/.gofunc.new"
-cp -R "$src/lab-ui" "$share_dir/.lab-ui.new"
-if [ -d "$share_dir/lab-ui" ]; then mv "$share_dir/lab-ui" "$share_dir/.lab-ui.old"; fi
-mv "$share_dir/.lab-ui.new" "$share_dir/lab-ui"
 mv -f "$bin_dir/.gofunc.new" "$bin_dir/gofunc"
-rm -rf "$share_dir/.lab-ui.old"
 
 # Every release has help; the version command only exists from v0.3.0.
 "$bin_dir/gofunc" help >/dev/null 2>&1 || fail "the installed gofunc does not run on this machine"

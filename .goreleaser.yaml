@@ -1,15 +1,8 @@
 version: 2
 
 project_name: gofunc
-# The web build already owns dist/, so release output goes elsewhere.
+# mygo build owns dist/, so release output goes elsewhere.
 dist: .goreleaser
-
-before:
-  hooks:
-    - bun install --frozen-lockfile
-    - make web
-    - rm -rf lab-ui
-    - cp -R dist lab-ui
 
 builds:
   - main: ./cmd/gofunc
@@ -32,7 +25,6 @@ archives:
     wrap_in_directory: true
     files:
       - LICENSE
-      - lab-ui
 
 checksum:
   name_template: SHA256SUMS
@@ -46,16 +38,14 @@ brews:
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     directory: Formula
-    homepage: https://gofunc.xyz
+    homepage: https://github.com/atharvamhaske/gofunc
     description: Capture and inspect Go runtime traces and profiles
     license: MIT
     dependencies:
       - name: go
     install: |
       bin.install "gofunc"
-      pkgshare.install "lab-ui"
     test: |
-      assert_path_exists pkgshare/"lab-ui/index.html"
       report = JSON.parse(shell_output("#{bin}/gofunc lab worker-pool -mode trace"))
       assert_equal 0, report.fetch("exitCode")
       assert_equal "trace", report.fetch("mode")

@@ -1,10 +1,8 @@
 package labs
 
 import (
-	"bytes"
 	"go/parser"
 	"go/token"
-	"os"
 	"testing"
 )
 
@@ -38,15 +36,5 @@ func TestRejectParameters(t *testing.T) {
 		if _, err := Source("worker-pool", "minimal", map[string]int{key: value}); err == nil {
 			t.Fatal("invalid parameter accepted", key)
 		}
-	}
-}
-
-func TestBrowserCatalogMatchesEmbedded(t *testing.T) {
-	data, err := os.ReadFile("../../web/public/labs.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(data, catalog) {
-		t.Fatal("browser catalog differs from embedded catalog")
 	}
 }
