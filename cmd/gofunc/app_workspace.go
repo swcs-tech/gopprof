@@ -324,7 +324,12 @@ func (l *labWindow) paramField(name string, sig *ui.Signal[string], minVal, maxV
 }
 
 func (l *labWindow) observationPane() {
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorMainBg))).Children(func() {
+	pane := ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorMainBg)))
+	obsSize := pane.Size()
+	isSideInspector := func() bool {
+		return l.chosenEvent.Get() != nil && obsSize.Get().Width >= 700
+	}
+	pane.Children(func() {
 		// View tabs bar: Timeline | G-M-P | Memory & GC | Profiles | More views v
 		ui.Row().Style(s.Of(
 			s.Width(s.Fill), s.MinHeight(40), s.Padding(0, 12), s.Gap(4), s.Align(s.Center),
@@ -337,23 +342,50 @@ func (l *labWindow) observationPane() {
 			l.moreViewsMenu()
 		})
 
-		// Scrollable view content + Event details inspector
+		// Scrollable view content + responsive Event details inspector (right column when >=700px wide, bottom otherwise)
 		ui.ScrollView().Style(s.Of(s.Grow(1), s.Width(s.Fill))).Children(func() {
-			ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(16, 18), s.Gap(14))).Children(func() {
-				ui.Show(func() bool { return l.activeView.Get() == viewTimeline }, l.timelineTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewGMP }, l.gmpTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewMemory }, l.memoryTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewProfiles }, l.profilesTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewCompiler }, l.compilerTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewLearn || l.activeView.Get() == viewInterview }, l.learnTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewCompare }, l.compareTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewRepository }, l.repositoryTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewDistributed }, l.distributedTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewChallenges }, l.challengesTabView)
-				ui.Show(func() bool { return l.activeView.Get() == viewTools }, l.toolsTabView)
+			ui.Column().Style(s.Of(
+				s.Width(s.Fill), s.Padding(16, 18), s.Gap(16),
+				s.Dynamic(func() s.Attr {
+					if isSideInspector() {
+						return s.Of(s.Direction(s.Horizontal), s.Align(s.Start))
+					}
+					return s.Of(s.Direction(s.Vertical), s.Align(s.Stretch))
+				}),
+			)).Children(func() {
+				ui.Column().Style(s.Of(
+					s.Gap(14),
+					s.Dynamic(func() s.Attr {
+						if isSideInspector() {
+							return s.Of(s.Grow(1), s.Width(0), s.MinWidth(0))
+						}
+						return s.Of(s.Width(s.Fill))
+					}),
+				)).Children(func() {
+					ui.Show(func() bool { return l.activeView.Get() == viewTimeline }, l.timelineTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewGMP }, l.gmpTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewMemory }, l.memoryTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewProfiles }, l.profilesTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewCompiler }, l.compilerTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewLearn || l.activeView.Get() == viewInterview }, l.learnTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewCompare }, l.compareTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewRepository }, l.repositoryTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewDistributed }, l.distributedTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewChallenges }, l.challengesTabView)
+					ui.Show(func() bool { return l.activeView.Get() == viewTools }, l.toolsTabView)
+				})
 
 				// Event details inspector shown whenever an event is selected
-				ui.Show(func() bool { return l.chosenEvent.Get() != nil }, l.eventInspectorSection)
+				ui.Show(func() bool { return l.chosenEvent.Get() != nil }, func() {
+					ui.Column().Style(s.Of(
+						s.Dynamic(func() s.Attr {
+							if isSideInspector() {
+								return s.Of(s.Width(240), s.NoShrink(true), s.Position(s.Sticky), s.Top(0))
+							}
+							return s.Of(s.Width(s.Fill))
+						}),
+					)).Children(l.eventInspectorSection)
+				})
 			})
 		})
 	})

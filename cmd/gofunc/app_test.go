@@ -561,3 +561,104 @@ func TestLabWindowLearnAndInterview(t *testing.T) {
 		t.Errorf("effects that read no signal: %v", e)
 	}
 }
+
+func TestFindClosestHitSegment(t *testing.T) {
+	segs := []paintedSeg{
+		{x0: 100, x1: 102, eventID: 10},
+		{x0: 250, x1: 280, eventID: 20},
+	}
+	// Clicking within 5px of a narrow 2px sliver still hits it.
+	if got := findClosestHitSegment(segs, 104); got != 10 {
+		t.Fatalf("near narrow sliver got %d, want 10", got)
+	}
+	if got := findClosestHitSegment(segs, 260); got != 20 {
+		t.Fatalf("inside wide bar got %d, want 20", got)
+	}
+	if got := findClosestHitSegment(segs, 180); got != -1 {
+		t.Fatalf("empty gap got %d, want -1", got)
+	}
+}
+
+func TestLabWindowResponsiveInspectorAndMemoryGC(t *testing.T) {
+	l := newLabWindow()
+	tt := ui.NewTester(l.view, 1360, 840)
+
+	tr := &analysis.Trace{
+		Duration: 1_000_000_000,
+		Events: []analysis.Event{
+			{ID: 0, Time: 0, Kind: "StateTransition", G: 1, P: 0, M: 0, From: "NotExist", To: "Running"},
+			{ID: 1, Time: 250_000_000, Kind: "Metric", G: 1, P: 0, M: 0, Category: "/memory/classes/heap/objects:bytes", Value: 10 << 20},
+			{ID: 2, Time: 250_000_000, Kind: "Metric", G: 1, P: 0, M: 0, Category: "/gc/heap/goal:bytes", Value: 16 << 20},
+			{ID: 3, Time: 500_000_000, Kind: "RangeBegin", G: 60, P: 1, M: 2, Detail: "GC incremental mark"},
+		},
+		Goroutines: []*analysis.Goroutine{
+			{ID: 1, Name: "main.main", Segments: []analysis.Segment{{Start: 0, End: 1_000_000_000, State: "Running", Event: 0, P: 0, M: 0}}},
+		},
+	}
+	if err := l.load("mem.trace", &experiment.Report{Schema: 1, Mode: "trace", Trace: tr}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open Memory & GC and check chart axis + GC Range list + reading bar
+	l.activeView.Set(viewMemory)
+	for _, want := range []string{
+		"Heap in use",
+		"GC target",
+		"0 MiB",
+		"Select a sample to inspect its value and time.",
+		"RangeBegin",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Memory & GC view: %q", want, tt.Texts())
+		}
+	}
+
+	// Clicking RangeBegin opens Event details
+	tt.Frame()
+	if r, ok := tt.Find("500.00 ms G60 RangeBegin"); ok {
+		tt.Scroll(ui.Point{X: r.X + 20, Y: 350}, 0, 500)
+	}
+	if err := tt.Click("500.00 ms G60 RangeBegin"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Event details") {
+		t.Fatal("expected Event details after clicking GC RangeBegin row")
+	}
+
+	// Select Heap metric event -> reading updates
+	l.selectEvent(&tr.Events[1])
+	if !tt.HasText("Heap in use: 10.00 MiB at 250.00 ms") {
+		t.Fatalf("expected active heap reading text: %q", tt.Texts())
+	}
+
+	// Widen right pane (<30% editor) so observationPane >= 700px -> Event details docks on the right column
+	l.editorShare.Set(25)
+	tt.Frame()
+	tt.Frame()
+	inspRect, ok := tt.Find("Event details")
+	if !ok {
+		t.Fatal("expected Event details rect")
+	}
+	if inspRect.X < 1000 || inspRect.W > 260 {
+		t.Fatalf("expected Event details docked on right column when pane >= 700px, got %+v", inspRect)
+	}
+
+	// Narrow right pane (65% editor) -> Event details stacks back underneath
+	l.editorShare.Set(65)
+	tt.Frame()
+	tt.Frame()
+	stackedRect, ok := tt.Find("Event details")
+	if !ok {
+		t.Fatal("expected Event details rect when stacked")
+	}
+	if stackedRect.W <= 260 {
+		t.Fatalf("expected Event details wide/stacked underneath when pane < 700px, got %+v", stackedRect)
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once outside a binding at %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("effects that read no signal: %v", e)
+	}
+}

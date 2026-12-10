@@ -146,35 +146,7 @@ func (l *labWindow) waterfallView(tr *analysis.Trace) {
 			}),
 		)).Children(func() {
 			// Axis row
-			ui.Row().Style(s.Of(
-				s.Width(s.Fill), s.Height(30), s.Align(s.Center),
-				s.Background(colorBannerBg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
-			)).Children(func() {
-				ui.Box().Style(s.Of(
-					s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center),
-					s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
-				)).Children(func() {
-					ui.Text("Goroutine").Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
-				})
-				ticksBox := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Padding(0, 8)))
-				ticksBox.Draw(func(p *ui.Painter, r ui.Rect) {
-					tickColor := p.Theme().Resolve(colorNavText)
-					for i := 0; i < 5; i++ {
-						frac := float32(i) / 4.0
-						lbl := formatNS(int64(float64(tr.Duration) * float64(frac)))
-						tl := p.ShapeText(lbl, s.Of(s.FontSize(10)), 0)
-						tx := r.X + frac*r.W
-						switch i {
-						case 0:
-						case 4:
-							tx -= tl.Width
-						default:
-							tx -= tl.Width / 2
-						}
-						p.Text(tl, tx, r.Y+(r.H-tl.Height)/2, tickColor)
-					}
-				})
-			})
+			l.waterfallAxisRow("Goroutine", tr.Duration)
 
 			// Heap counter sparkline row
 			if len(heapPts) > 0 {
@@ -316,9 +288,9 @@ func (l *labWindow) goroutineSwimlane(tr *analysis.Trace, g *analysis.Goroutine)
 
 		// Waterfall segments track
 		track := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Margin(0, 8, 0, 0), s.Cursor(s.CursorPointer)))
-		var trackWidth float32
+		var painted []paintedSeg
 		track.Draw(func(p *ui.Painter, r ui.Rect) {
-			trackWidth = r.W
+			painted = painted[:0]
 			paintGridLines(p, r)
 			dur := max(float64(tr.Duration), 1)
 			prog := l.progress.Peek()
@@ -334,8 +306,9 @@ func (l *labWindow) goroutineSwimlane(tr *analysis.Trace, g *analysis.Goroutine)
 				ev := l.eventByID(seg.Event)
 				x0 := r.X + float32(float64(seg.Start)/dur)*r.W
 				segEnd := min(seg.End, endNS)
-				w := max(float32(float64(segEnd-seg.Start)/dur)*r.W, 1.5)
+				w := max(float32(float64(segEnd-seg.Start)/dur)*r.W, 2)
 				bar := ui.Rect{X: x0, Y: r.Y + 5, W: w, H: 18}
+				painted = append(painted, paintedSeg{x0: x0 - r.X, x1: x0 - r.X + w, eventID: seg.Event})
 				col := waterfallStateColor(seg.State)
 				if seg.State == "Waiting" {
 					reason := ""
@@ -346,8 +319,7 @@ func (l *labWindow) goroutineSwimlane(tr *analysis.Trace, g *analysis.Goroutine)
 				}
 				p.Fill(bar, col.Alpha(0.92), 4)
 				if chosen != nil && chosen.ID == seg.Event {
-					p.Fill(ui.Rect{X: bar.X - 1, Y: bar.Y - 1, W: bar.W + 2, H: 1.5}, outline, 0)
-					p.Fill(ui.Rect{X: bar.X - 1, Y: bar.Y + bar.H - 0.5, W: bar.W + 2, H: 1.5}, outline, 0)
+					p.Border(ui.Rect{X: bar.X - 1.5, Y: bar.Y - 1.5, W: bar.W + 3, H: bar.H + 3}, outline, 1.5, 4)
 				}
 				if w > 38 {
 					lbl := ""
@@ -375,17 +347,13 @@ func (l *labWindow) goroutineSwimlane(tr *analysis.Trace, g *analysis.Goroutine)
 			}
 		})
 		track.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind != ui.PointerPress || trackWidth <= 0 {
+			if ev.Kind != ui.PointerPress {
 				return
 			}
-			clickTime := int64(float64(ev.X/trackWidth) * float64(tr.Duration))
-			for _, seg := range g.Segments {
-				if seg.End > seg.Start && seg.State != "NotExist" && clickTime >= seg.Start && clickTime <= seg.End {
-					if recorded := l.eventByID(seg.Event); recorded != nil {
-						l.playing.Set(false)
-						l.selectEvent(recorded)
-						return
-					}
+			if eventID := findClosestHitSegment(painted, ev.X); eventID >= 0 {
+				if recorded := l.eventByID(eventID); recorded != nil {
+					l.playing.Set(false)
+					l.selectEvent(recorded)
 				}
 			}
 		})
@@ -394,6 +362,68 @@ func (l *labWindow) goroutineSwimlane(tr *analysis.Trace, g *analysis.Goroutine)
 			_ = l.chosenEvent.Get()
 			_ = l.timelineZoom.Get()
 			track.Repaint()
+		})
+	})
+}
+
+type paintedSeg struct {
+	x0, x1  float32
+	eventID int
+}
+
+func findClosestHitSegment(segs []paintedSeg, x float32) int {
+	bestID := -1
+	bestGap := float32(1e9)
+	bestDist := float32(1e9)
+	for _, seg := range segs {
+		if x < seg.x0-5 || x > seg.x1+5 {
+			continue
+		}
+		gap := float32(0)
+		if x < seg.x0 {
+			gap = seg.x0 - x
+		} else if x > seg.x1 {
+			gap = x - seg.x1
+		}
+		mid := (seg.x0 + seg.x1) * 0.5
+		dist := float32(math.Abs(float64(x - mid)))
+		if gap < bestGap || (gap == bestGap && dist < bestDist) {
+			bestGap = gap
+			bestDist = dist
+			bestID = seg.eventID
+		}
+	}
+	return bestID
+}
+
+func (l *labWindow) waterfallAxisRow(leftTitle string, duration int64) {
+	ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Height(30), s.Align(s.Center),
+		s.Background(colorBannerBg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+	)).Children(func() {
+		ui.Box().Style(s.Of(
+			s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center),
+			s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
+		)).Children(func() {
+			ui.Text(leftTitle).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+		})
+		ticksBox := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Margin(0, 8, 0, 0)))
+		ticksBox.Draw(func(p *ui.Painter, r ui.Rect) {
+			tickColor := p.Theme().Resolve(colorNavText)
+			for i := 0; i < 5; i++ {
+				frac := float32(i) / 4.0
+				lbl := formatNS(int64(float64(duration) * float64(frac)))
+				tl := p.ShapeText(lbl, s.Of(s.FontSize(10)), 0)
+				tx := r.X + frac*r.W
+				switch i {
+				case 0:
+				case 4:
+					tx -= tl.Width
+				default:
+					tx -= tl.Width / 2
+				}
+				p.Text(tl, tx, r.Y+(r.H-tl.Height)/2, tickColor)
+			}
 		})
 	})
 }
@@ -642,19 +672,7 @@ func (l *labWindow) gmpTabView() {
 							return s.Width(float32(560 * z))
 						}),
 					)).Children(func() {
-						ui.Row().Style(s.Of(
-							s.Width(s.Fill), s.Height(30), s.Align(s.Center),
-							s.Background(colorBannerBg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
-						)).Children(func() {
-							ui.Box().Style(s.Of(
-								s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center),
-								s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
-							)).Children(func() {
-								ui.Text("Processor").Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
-							})
-							ui.Textf("0.0 µs → %s", formatNS(tr.Duration)).
-								Style(s.Of(s.Padding(0, 8), s.FontSize(10), s.TextColor(colorNavText)))
-						})
+						l.waterfallAxisRow("Processor", tr.Duration)
 
 						for _, pr := range procRows {
 							row := pr
@@ -732,18 +750,27 @@ func (l *labWindow) gmpTabView() {
 }
 
 func (l *labWindow) processorSwimlane(tr *analysis.Trace, row processorRow) {
-	ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(28), s.Align(s.Center))).Children(func() {
+	ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Height(28), s.Align(s.Center),
+		s.Dynamic(func() s.Attr {
+			chosen := l.chosenEvent.Get()
+			if chosen != nil && chosen.P == row.p {
+				return s.Background(s.LightDark(s.Hex("#eff6ff"), s.RGBA(37, 99, 235, 0.14)))
+			}
+			return s.Attr{}
+		}),
+	)).Children(func() {
 		ui.Row().Style(s.Of(
 			s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
 			s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
 		)).Children(func() {
 			ui.Textf("P%d", row.p).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.FontWeight(s.Semibold)))
-			ui.Textf("%d g", row.goroutines).Style(s.Of(s.FontSize(10), s.TextColor(colorNavText)))
+			ui.Textf("%d goroutines", row.goroutines).Style(s.Of(s.FontSize(10), s.TextColor(colorNavText), s.SingleLine(true)))
 		})
 		track := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Margin(0, 8, 0, 0), s.Cursor(s.CursorPointer)))
-		var trackW float32
+		var painted []paintedSeg
 		track.Draw(func(p *ui.Painter, r ui.Rect) {
-			trackW = r.W
+			painted = painted[:0]
 			paintGridLines(p, r)
 			dur := max(float64(tr.Duration), 1)
 			chosen := l.chosenEvent.Peek()
@@ -751,11 +778,12 @@ func (l *labWindow) processorSwimlane(tr *analysis.Trace, row processorRow) {
 			outline := p.Theme().Resolve(s.Palette.Text)
 			for _, run := range row.runs {
 				x0 := r.X + float32(float64(run.segment.Start)/dur)*r.W
-				w := max(float32(float64(run.segment.End-run.segment.Start)/dur)*r.W, 1.5)
+				w := max(float32(float64(run.segment.End-run.segment.Start)/dur)*r.W, 2)
 				bar := ui.Rect{X: x0, Y: r.Y + 5, W: w, H: 18}
+				painted = append(painted, paintedSeg{x0: x0 - r.X, x1: x0 - r.X + w, eventID: run.segment.Event})
 				p.Fill(bar, goroutineLaneColor(run.g), 4)
 				if chosen != nil && chosen.ID == run.segment.Event {
-					p.Fill(ui.Rect{X: bar.X - 1, Y: bar.Y - 1, W: bar.W + 2, H: 1.5}, outline, 0)
+					p.Border(ui.Rect{X: bar.X - 1.5, Y: bar.Y - 1.5, W: bar.W + 3, H: bar.H + 3}, outline, 1.5, 4)
 				}
 				if w > 24 {
 					tl := p.ShapeText(fmt.Sprintf("G%d", run.g), s.Of(s.FontSize(10)), 0)
@@ -766,16 +794,12 @@ func (l *labWindow) processorSwimlane(tr *analysis.Trace, row processorRow) {
 			}
 		})
 		track.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind != ui.PointerPress || trackW <= 0 {
+			if ev.Kind != ui.PointerPress {
 				return
 			}
-			clickTime := int64(float64(ev.X/trackW) * float64(tr.Duration))
-			for _, run := range row.runs {
-				if clickTime >= run.segment.Start && clickTime <= run.segment.End {
-					if recorded := l.eventByID(run.segment.Event); recorded != nil {
-						l.selectEvent(recorded)
-						return
-					}
+			if eventID := findClosestHitSegment(painted, ev.X); eventID >= 0 {
+				if recorded := l.eventByID(eventID); recorded != nil {
+					l.selectEvent(recorded)
 				}
 			}
 		})
@@ -839,13 +863,32 @@ func (l *labWindow) schedulerTable(tr *analysis.Trace) {
 				ui.Row().Style(s.Of(
 					s.Width(s.Fill), s.Padding(8, 12), s.Align(s.Center),
 					s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+					s.Dynamic(func() s.Attr {
+						chosen := l.chosenEvent.Get()
+						if chosen != nil && chosen.G == gItem.ID {
+							return s.Background(s.LightDark(s.Hex("#eff6ff"), s.RGBA(37, 99, 235, 0.14)))
+						}
+						return s.Attr{}
+					}),
 				)).Children(func() {
 					ui.ButtonBase().Label(fmt.Sprintf("G%d", gItem.ID)).OnClick(func() {
 						if ev := l.eventByID(firstEv); ev != nil {
 							l.selectEvent(ev)
 						}
-					}).Style(s.Of(s.Width(100), s.Justify(s.Start), s.Hover(s.TextColor(colorBrandBlue)))).
-						Children(func() { ui.Textf("G%d", gItem.ID).Style(s.Of(s.FontSize(12), s.Font("monospace"))) })
+					}).Style(s.Of(s.Width(100), s.Gap(6), s.Justify(s.Start), s.Align(s.Center), s.Hover(s.TextColor(colorBrandBlue)))).
+						Children(func() {
+							ui.Box().Style(s.Of(
+								s.Width(5), s.Height(5), s.Radius(999),
+								s.Dynamic(func() s.Attr {
+									chosen := l.chosenEvent.Get()
+									if chosen != nil && chosen.G == gItem.ID {
+										return s.Background(colorBrandBlue)
+									}
+									return s.Background(colorMutedLabel)
+								}),
+							))
+							ui.Textf("G%d", gItem.ID).Style(s.Of(s.FontSize(12), s.Font("monospace")))
+						})
 
 					ui.Column().Style(s.Of(s.Grow(1), s.Gap(4))).Children(func() {
 						ui.Textf("%s · %s", formatNS(runNS), formatNS(waitNS)).Style(s.Of(s.FontSize(12)))
@@ -917,7 +960,7 @@ func (l *labWindow) memoryTabView() {
 		ui.Column().Style(s.Of(s.Align(s.Center), s.Gap(6), s.Padding(8, 0))).Children(func() {
 			ui.Icon(iconMemoryStick).Style(s.Of(s.Width(28), s.Height(28), s.TextColor(colorBrandBlue)))
 			ui.Text("Memory & garbage collection").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-			ui.Text("Collect profiles to find functions that allocate memory, or run with GC diagnostics to inspect collection activity. Change GOGC and repeat the run to compare results.").
+			ui.Text("Collect profiles to find functions that allocate memory, or run with GC diagnostics to inspect collection activity. Change GOGC and repeat the run to compare results. Use escape analysis to inspect heap-allocation decisions. Profiling adds overhead.").
 				Style(s.Of(s.FontSize(13), s.TextColor(colorNavText), s.MaxWidth(540), s.TextAlign(s.Center)))
 		})
 
@@ -929,6 +972,26 @@ func (l *labWindow) memoryTabView() {
 			h, g := extractMetricSeries(tr)
 			if len(h) > 0 || len(g) > 0 {
 				l.heapTrendChart(tr)
+
+				// GC Range events list below MemoryTrend matching web EventList
+				var gcRanges []*analysis.Event
+				for i := range tr.Events {
+					ev := &tr.Events[i]
+					if strings.Contains(ev.Kind, "Range") && strings.Contains(ev.Detail, "GC") {
+						gcRanges = append(gcRanges, ev)
+					}
+				}
+				if len(gcRanges) > 0 {
+					ui.Box().Style(s.Of(
+						s.Width(s.Fill), s.MaxHeight(240), s.Overflow(s.Scroll),
+					)).Children(func() {
+						ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4))).Children(func() {
+							for _, ev := range gcRanges {
+								l.eventRowButton(ev)
+							}
+						})
+					})
+				}
 			}
 		})
 
@@ -984,94 +1047,247 @@ func (l *labWindow) heapTrendChart(tr *analysis.Trace) {
 		}
 	}
 	maxVal *= 1.1
+	maxMiB := maxVal / (1024 * 1024)
+
+	type hoveredMetric struct {
+		label string
+		color s.Color
+		pt    timePoint
+		x, y  float32
+	}
+	var hovered *hoveredMetric
 
 	ui.Column().Style(s.Of(
-		s.Width(s.Fill), s.Padding(16), s.Radius(10), s.Gap(10),
-		s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+		s.Width(s.Fill), s.Padding(16), s.Radius(12), s.Gap(10),
+		s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorBannerBg),
 	)).Children(func() {
 		ui.Text("Heap memory").Style(s.Of(s.FontSize(15), s.FontWeight(s.Medium)))
 		ui.Text("Heap in use and the last recorded GC target.").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(16))).Children(func() {
+
+		// Series summary badges (Heap in use + GC target) matching web
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(24), s.Wrap(true))).Children(func() {
 			if len(heapPts) > 0 {
-				l.metricCard("Heap in use", formatMiB(heapPts[len(heapPts)-1].value))
+				ui.Column().Style(s.Of(s.Gap(4))).Children(func() {
+					ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center))).Children(func() {
+						ui.Box().Style(s.Of(s.Width(9), s.Height(9), s.Radius(3), s.Background(s.Hex("#2563eb"))))
+						ui.Text("Heap in use").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					})
+					ui.Text(formatMiB(heapPts[len(heapPts)-1].value)).Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+				})
 			}
 			if len(goalPts) > 0 {
-				l.metricCard("GC target", formatMiB(goalPts[len(goalPts)-1].value))
+				ui.Column().Style(s.Of(s.Gap(4))).Children(func() {
+					ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center))).Children(func() {
+						ui.Box().Style(s.Of(s.Width(9), s.Height(9), s.Radius(3), s.BorderWidth(1.5), s.BorderColor(s.Hex("#7c3aed"))))
+						ui.Text("GC target").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					})
+					ui.Text(formatMiB(goalPts[len(goalPts)-1].value)).Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+				})
 			}
 		})
 
-		plot := ui.Box().Style(s.Of(
-			s.Width(s.Fill), s.Height(150), s.Radius(8), s.Background(colorBannerBg),
-		))
-		var plotRect ui.Rect
-		plot.Draw(func(p *ui.Painter, r ui.Rect) {
-			plotRect = r
-			dur := max(float64(tr.Duration), 1)
-			drawSeries := func(pts []timePoint, col s.Color, step, fill bool) {
-				if len(pts) == 0 {
-					return
-				}
-				var line [][2]float32
-				var prevY float32
-				for i, pt := range pts {
-					px := r.X + 8 + float32(float64(pt.time)/dur)*(r.W-16)
-					py := r.Y + r.H - 10 - float32(pt.value/maxVal)*(r.H-20)
-					if step && i > 0 {
-						line = append(line, [2]float32{px, prevY})
+		// Y-axis + Plot row
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Stretch))).Children(func() {
+			ui.Column().Style(s.Of(s.Width(42), s.Height(160), s.Justify(s.SpaceBetween), s.Align(s.End), s.NoShrink(true))).Children(func() {
+				ui.Textf("%.1f", maxMiB).Style(s.Of(s.FontSize(10), s.TextColor(colorMutedLabel)))
+				ui.Textf("%.1f", maxMiB/2).Style(s.Of(s.FontSize(10), s.TextColor(colorMutedLabel)))
+				ui.Text("0 MiB").Style(s.Of(s.FontSize(10), s.TextColor(colorMutedLabel)))
+			})
+
+			plot := ui.Box().Style(s.Of(
+				s.Grow(1), s.Height(160), s.Radius(8), s.Background(colorMainBg),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder), s.Cursor(s.CursorPointer),
+			))
+			var plotRect ui.Rect
+			plot.Draw(func(p *ui.Painter, r ui.Rect) {
+				plotRect = r
+				dur := max(float64(tr.Duration), 1)
+				chosen := l.chosenEvent.Peek()
+				bgCol := p.Theme().Resolve(colorMainBg)
+				dotGrid := p.Theme().Resolve(colorCardBorder).Alpha(0.75)
+
+				// Subtle dotted grid across the plot matching web radial-gradient background
+				for gx := r.X + 10; gx < r.X+r.W-4; gx += 14 {
+					for gy := r.Y + 10; gy < r.Y+r.H-4; gy += 14 {
+						p.Fill(ui.Rect{X: gx, Y: gy, W: 1.4, H: 1.4}, dotGrid, 0.7)
 					}
-					line = append(line, [2]float32{px, py})
-					prevY = py
 				}
-				if step {
-					line = append(line, [2]float32{r.X + r.W - 8, prevY})
-				}
-				if fill && len(line) > 1 {
-					var area ui.Path
-					area.MoveTo(line[0][0], r.Y+r.H-10)
-					for _, pt := range line {
-						area.LineTo(pt[0], pt[1])
+
+				drawSeries := func(pts []timePoint, col s.Color, step, fill, dashed bool) {
+					if len(pts) == 0 {
+						return
 					}
-					area.LineTo(line[len(line)-1][0], r.Y+r.H-10)
-					area.Close()
-					p.FillPath(&area, col.Alpha(0.20))
+					var line [][2]float32
+					var prevY float32
+					for i, pt := range pts {
+						px := r.X + 8 + float32(float64(pt.time)/dur)*(r.W-16)
+						py := r.Y + r.H - 10 - float32(pt.value/maxVal)*(r.H-20)
+						if step && i > 0 {
+							line = append(line, [2]float32{px, prevY})
+						}
+						line = append(line, [2]float32{px, py})
+						prevY = py
+					}
+					if step {
+						line = append(line, [2]float32{r.X + r.W - 8, prevY})
+					}
+					if fill && len(line) > 1 {
+						var area ui.Path
+						area.MoveTo(line[0][0], r.Y+r.H)
+						for _, pt := range line {
+							area.LineTo(pt[0], pt[1])
+						}
+						area.LineTo(line[len(line)-1][0], r.Y+r.H)
+						area.Close()
+						p.FillPath(&area, col.Alpha(0.20))
+					}
+					if dashed {
+						for i := 1; i < len(line); i++ {
+							drawDashedLine(p, line[i-1][0], line[i-1][1], line[i][0], line[i][1], 4, 4, 1.3, col)
+						}
+					} else {
+						p.StrokePolyline(line, 1.5, col)
+					}
+					for _, pt := range pts {
+						px := r.X + 8 + float32(float64(pt.time)/dur)*(r.W-16)
+						py := r.Y + r.H - 10 - float32(pt.value/maxVal)*(r.H-20)
+						selected := chosen != nil && pt.event != nil && chosen.ID == pt.event.ID
+						isHov := hovered != nil && hovered.pt.event != nil && pt.event != nil && hovered.pt.event.ID == pt.event.ID
+						if selected || isHov {
+							p.Border(ui.Rect{X: px - 6, Y: py - 6, W: 12, H: 12}, col, 1.5, 6)
+							p.Fill(ui.Rect{X: px - 4, Y: py - 4, W: 8, H: 8}, bgCol, 4)
+						}
+						p.Fill(ui.Rect{X: px - 3, Y: py - 3, W: 6, H: 6}, col, 3)
+					}
 				}
-				p.StrokePolyline(line, 1.5, col)
-				for _, pt := range pts {
-					px := r.X + 8 + float32(float64(pt.time)/dur)*(r.W-16)
-					py := r.Y + r.H - 10 - float32(pt.value/maxVal)*(r.H-20)
-					p.Fill(ui.Rect{X: px - 3, Y: py - 3, W: 6, H: 6}, col, 3)
+				drawSeries(heapPts, s.Hex("#2563eb"), false, true, false)
+				drawSeries(goalPts, s.Hex("#7c3aed"), true, false, true)
+
+				if hovered != nil {
+					tipTxt := fmt.Sprintf("%s\n%s: %s", formatNS(hovered.pt.time), hovered.label, formatMiB(hovered.pt.value))
+					tl := p.ShapeText(tipTxt, s.Of(s.FontSize(11)), 220)
+					boxW := tl.Width + 16
+					boxH := tl.Height + 12
+					bx := min(max(r.X+4, hovered.x+8), r.X+r.W-boxW-4)
+					by := max(r.Y+4, hovered.y-boxH-8)
+					cardBg := p.Theme().Resolve(colorMainBg)
+					cardBdr := p.Theme().Resolve(colorCardBorder)
+					txtCol := p.Theme().Resolve(colorNavActiveTxt)
+					p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, cardBg, 8)
+					p.Border(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, cardBdr, 1, 8)
+					p.Text(tl, bx+8, by+6, txtCol)
 				}
+			})
+
+			findNearest := func(evX, evY float32, maxD float32) (*hoveredMetric, *analysis.Event) {
+				if plotRect.W <= 16 {
+					return nil, nil
+				}
+				dur := max(float64(tr.Duration), 1)
+				var bestHov *hoveredMetric
+				var bestEv *analysis.Event
+				bestDist := float32(1e9)
+				checkSeries := func(label string, col s.Color, list []timePoint) {
+					for _, pt := range list {
+						px := 8 + float32(float64(pt.time)/dur)*(plotRect.W-16)
+						py := plotRect.H - 10 - float32(pt.value/maxVal)*(plotRect.H-20)
+						dx := evX - px
+						dy := evY - py
+						d := float32(math.Hypot(float64(dx), float64(dy)))
+						if d < bestDist && d <= maxD {
+							bestDist = d
+							bestEv = pt.event
+							bestHov = &hoveredMetric{
+								label: label, color: col, pt: pt,
+								x: plotRect.X + px, y: plotRect.Y + py,
+							}
+						}
+					}
+				}
+				checkSeries("Heap in use", s.Hex("#2563eb"), heapPts)
+				checkSeries("GC target", s.Hex("#7c3aed"), goalPts)
+				return bestHov, bestEv
 			}
-			drawSeries(heapPts, s.Hex("#2563eb"), false, true)
-			drawSeries(goalPts, s.Hex("#7c3aed"), true, false)
+
+			plot.OnHover(func(in bool) {
+				if !in {
+					hovered = nil
+					plot.Repaint()
+				}
+			})
+			plot.OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerMove:
+					h, _ := findNearest(ev.X, ev.Y, 20)
+					hovered = h
+					plot.Repaint()
+				case ui.PointerPress:
+					_, best := findNearest(ev.X, ev.Y, 22)
+					if best == nil {
+						// Fallback: nearest X sample even if Y differs slightly.
+						dur := max(float64(tr.Duration), 1)
+						bestX := float32(18)
+						for _, list := range [][]timePoint{heapPts, goalPts} {
+							for _, pt := range list {
+								px := 8 + float32(float64(pt.time)/dur)*(plotRect.W-16)
+								if d := float32(math.Abs(float64(ev.X - px))); d < bestX {
+									bestX = d
+									best = pt.event
+								}
+							}
+						}
+					}
+					if best != nil {
+						l.selectEvent(best)
+					}
+				}
+			})
+			ui.Effect(func() {
+				_ = l.chosenEvent.Get()
+				plot.Repaint()
+			})
 		})
-		plot.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind != ui.PointerPress || plotRect.W <= 16 {
-				return
-			}
-			dur := max(float64(tr.Duration), 1)
-			var best *analysis.Event
-			bestDist := float32(1e9)
-			for _, list := range [][]timePoint{heapPts, goalPts} {
-				for _, pt := range list {
-					px := 8 + float32(float64(pt.time)/dur)*(plotRect.W-16)
-					d := float32(math.Abs(float64(ev.X - px)))
-					if d < bestDist && d < 18 {
-						bestDist = d
-						best = pt.event
-					}
-				}
-			}
-			if best != nil {
-				l.selectEvent(best)
-			}
-		})
-		ui.Row().Style(s.Of(s.Width(s.Fill))).Children(func() {
+
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(0, 0, 0, 50))).Children(func() {
 			ui.Text(formatNS(0)).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
 			ui.Spacer()
 			ui.Text(formatNS(tr.Duration)).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
 		})
+
+		// Active memory reading footer matching web MemoryTrend
+		ui.Box().Style(s.Of(
+			s.Width(s.Fill), s.Padding(10, 0, 0, 0),
+			s.BorderWidth(1, 0, 0, 0), s.BorderColor(colorCardBorder),
+		)).Children(func() {
+			ui.Text(func() string {
+				ev := l.chosenEvent.Get()
+				if ev == nil {
+					return "Select a sample to inspect its value and time."
+				}
+				switch ev.Category {
+				case "/memory/classes/heap/objects:bytes":
+					return fmt.Sprintf("Heap in use: %s at %s", formatMiB(float64(ev.Value)), formatNS(ev.Time))
+				case "/gc/heap/goal:bytes":
+					return fmt.Sprintf("GC target: %s at %s", formatMiB(float64(ev.Value)), formatNS(ev.Time))
+				default:
+					return "Select a sample to inspect its value and time."
+				}
+			}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+		})
 	})
+}
+
+func drawDashedLine(p *ui.Painter, x0, y0, x1, y1, dashLen, gapLen, width float32, col s.Color) {
+	dx, dy := x1-x0, y1-y0
+	length := float32(math.Hypot(float64(dx), float64(dy)))
+	if length <= 0 {
+		return
+	}
+	ux, uy := dx/length, dy/length
+	for dist := float32(0); dist < length; dist += dashLen + gapLen {
+		end := min(dist+dashLen, length)
+		p.Line(x0+ux*dist, y0+uy*dist, x0+ux*end, y0+uy*end, width, col)
+	}
 }
 
 func (l *labWindow) profilesTabView() {
@@ -1378,7 +1594,10 @@ func (l *labWindow) eventInspectorSection() {
 					ui.Text(formatNS(ev.Time)).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.TextColor(colorNavText)))
 				})
 
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+				ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(8, 0), s.Gap(6),
+					s.BorderWidth(1, 0, 1, 0), s.BorderColor(colorCardBorder),
+				)).Children(func() {
 					l.contextChip("Goroutine", "G", ev.G)
 					l.contextChip("Processor", "P", ev.P)
 					l.contextChip("OS thread", "M", ev.M)
@@ -1434,12 +1653,27 @@ func (l *labWindow) contextChip(label, prefix string, id int64) {
 	if id >= 0 {
 		val = fmt.Sprintf("%s%d", prefix, id)
 	}
-	ui.Column().Style(s.Of(
-		s.Grow(1), s.Padding(8, 10), s.Radius(8), s.Gap(2),
-		s.Background(colorMainBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
-	)).Children(func() {
-		ui.Text(label).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
-		ui.Text(val).Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold)))
+	var fg, bg s.Color
+	switch prefix {
+	case "P":
+		fg = s.LightDark(s.Hex("#7c3aed"), s.Hex("#c4b5fd"))
+		bg = s.LightDark(s.Hex("#f3e8ff"), s.RGBA(124, 58, 237, 0.18))
+	case "M":
+		fg = s.LightDark(s.Hex("#0f766e"), s.Hex("#5eead4"))
+		bg = s.LightDark(s.Hex("#ccfbf1"), s.RGBA(15, 118, 110, 0.18))
+	default:
+		fg = s.LightDark(s.Hex("#2563eb"), s.Hex("#93c5fd"))
+		bg = s.LightDark(s.Hex("#dbeafe"), s.RGBA(37, 99, 235, 0.18))
+	}
+	ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
+		ui.Box().Style(s.Of(
+			s.Width(22), s.Height(22), s.Radius(5), s.Background(bg),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		)).Children(func() {
+			ui.Text(prefix).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.FontWeight(s.Medium), s.TextColor(fg)))
+		})
+		ui.Text(label).Style(s.Of(s.Grow(1), s.FontSize(11), s.TextColor(colorNavText)))
+		ui.Text(val).Style(s.Of(s.FontSize(12), s.Font("monospace"), s.FontWeight(s.Medium)))
 	})
 }
 
