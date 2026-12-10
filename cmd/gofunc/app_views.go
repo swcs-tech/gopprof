@@ -1,0 +1,1825 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/atharvamhaske/gofunc/internal/analysis"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func (l *labWindow) timelineTabView() {
+	ui.Dynamic(func() {
+		tr := l.trace.Get()
+		if tr == nil {
+			l.emptyStateCard(
+				iconActivity,
+				"No execution captured",
+				"Capture a run to see when each goroutine runs, waits, or becomes ready. Filter the timeline by goroutine and select an interval to inspect the recorded event. Playback follows the captured run.",
+				"Capture a trace",
+				func() { l.runExperiment(ui.Current(), map[string]string{"mode": "trace"}) },
+			)
+			return
+		}
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+			// Header
+			ui.Column().Style(s.Of(s.Gap(4))).Children(func() {
+				ui.Text("Goroutine activity").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+				ui.Text("Select an interval to inspect its state, duration, and stack.").
+					Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+			})
+
+			// Filter toolbar
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Wrap(true))).Children(func() {
+				ui.Row().Style(s.Of(s.Gap(6), s.Align(s.Center), s.NoShrink(true))).Children(func() {
+					ui.Box().Style(s.Of(s.Width(6), s.Height(6), s.Radius(999), s.Background(colorBrandBlue)))
+					ui.Text("Captured trace").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				})
+				ui.TextInput(l.filter).Placeholder("Filter goroutines…").Label("Filter goroutines").
+					Style(s.Of(s.Grow(1), s.MinWidth(140), s.FontSize(13)))
+				ui.Checkbox(l.runtimeRows, "Include runtime rows")
+			})
+
+			// Count + Zoom controls
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
+				ui.Text(func() string {
+					return fmt.Sprintf("%d of %d goroutines", len(l.visibleGoroutines.Get()), len(tr.Goroutines))
+				}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				ui.Spacer()
+				l.zoomControlBar()
+			})
+
+			// Waterfall container
+			l.waterfallView(tr)
+
+			// Selected interval detail card
+			l.selectedIntervalCard(tr)
+
+			// Legend + Transport footer
+			l.timelineLegendAndTransport(tr)
+
+			// 4-card summary grid
+			l.timelineSummaryGrid(tr)
+
+			// How totals are calculated
+			co := ui.CollapsibleBase(l.totalsNoteOpen)
+			co.Trigger.Label("How totals are calculated").Style(s.Of(s.Padding(4, 2), s.Gap(6), s.Align(s.Center))).Children(func() {
+				ui.Icon(iconChevronRight).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+				ui.Text("How totals are calculated").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			})
+			co.Panel(func(panel ui.Element) {
+				panel.Style(s.Of(s.Padding(4, 0, 0, 18)))
+				ui.Text("Totals include hidden rows. Waiting is summed across goroutines and can exceed the capture duration. Waiting alone does not indicate a leak.").
+					Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			})
+
+			if tr.Incomplete {
+				l.noticeBanner("Partial capture. Missing intervals cannot be reconstructed reliably.", true)
+			}
+		})
+	})
+}
+
+func (l *labWindow) zoomControlBar() {
+	ui.Row().Style(s.Of(
+		s.Padding(2), s.Radius(9), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+		s.Background(colorMainBg), s.Align(s.Center), s.Gap(2), s.NoShrink(true),
+	)).Children(func() {
+		ui.ButtonBase().Label("Zoom out timeline").
+			Disabled(func() bool { return l.timelineZoom.Get() <= 1 }).
+			OnClick(func() { l.timelineZoom.Set(max(1, l.timelineZoom.Peek()/2)) }).
+			Style(s.Of(s.MinWidth(28), s.MinHeight(26), s.Radius(7), s.Hover(s.Background(colorNavHover)))).
+			Children(func() { ui.Text("−").Style(s.Of(s.FontSize(12))) })
+
+		ui.Text(func() string { return fmt.Sprintf("%d×", l.timelineZoom.Get()) }).
+			Style(s.Of(s.MinWidth(30), s.TextAlign(s.Center), s.FontSize(12)))
+
+		ui.ButtonBase().Label("Zoom in timeline").
+			Disabled(func() bool { return l.timelineZoom.Get() >= 8 }).
+			OnClick(func() { l.timelineZoom.Set(min(8, l.timelineZoom.Peek()*2)) }).
+			Style(s.Of(s.MinWidth(28), s.MinHeight(26), s.Radius(7), s.Hover(s.Background(colorNavHover)))).
+			Children(func() { ui.Text("+").Style(s.Of(s.FontSize(12))) })
+
+		ui.ButtonBase().Label("Reset").
+			Disabled(func() bool { return l.timelineZoom.Get() <= 1 }).
+			OnClick(func() { l.timelineZoom.Set(1) }).
+			Style(s.Of(s.Padding(4, 8), s.MinHeight(26), s.BorderWidth(0, 0, 0, 1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))).
+			Children(func() { ui.Text("Reset").Style(s.Of(s.FontSize(12))) })
+	})
+}
+
+func (l *labWindow) waterfallView(tr *analysis.Trace) {
+	heapPts, goalPts := extractMetricSeries(tr)
+	gCountPts := extractGoroutineCounts(tr)
+	var heapPeak float64
+	for _, p := range heapPts {
+		if p.value > heapPeak {
+			heapPeak = p.value
+		}
+	}
+	var gPeak float64
+	for _, p := range gCountPts {
+		if p.value > gPeak {
+			gPeak = p.value
+		}
+	}
+
+	ui.Box().Style(s.Of(
+		s.Width(s.Fill), s.MaxHeight(380), s.Radius(10),
+		s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+		s.Overflow(s.Scroll),
+	)).Children(func() {
+		ui.Column().Style(s.Of(
+			s.Dynamic(func() s.Attr {
+				z := l.timelineZoom.Get()
+				if z <= 1 {
+					return s.Width(s.Fill)
+				}
+				return s.Width(float32(560 * z))
+			}),
+		)).Children(func() {
+			// Axis row
+			ui.Row().Style(s.Of(
+				s.Width(s.Fill), s.Height(30), s.Align(s.Center),
+				s.Background(colorBannerBg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+			)).Children(func() {
+				ui.Box().Style(s.Of(
+					s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center),
+					s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
+				)).Children(func() {
+					ui.Text("Goroutine").Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+				})
+				ticksBox := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Padding(0, 8)))
+				ticksBox.Draw(func(p *ui.Painter, r ui.Rect) {
+					tickColor := p.Theme().Resolve(colorNavText)
+					for i := 0; i < 5; i++ {
+						frac := float32(i) / 4.0
+						lbl := formatNS(int64(float64(tr.Duration) * float64(frac)))
+						tl := p.ShapeText(lbl, s.Of(s.FontSize(10)), 0)
+						tx := r.X + frac*r.W
+						switch i {
+						case 0:
+						case 4:
+							tx -= tl.Width
+						default:
+							tx -= tl.Width / 2
+						}
+						p.Text(tl, tx, r.Y+(r.H-tl.Height)/2, tickColor)
+					}
+				})
+			})
+
+			// Heap counter sparkline row
+			if len(heapPts) > 0 {
+				l.waterfallCounterRow("Heap", formatMiB(heapPeak), s.Hex("#2563eb"), tr.Duration, []counterSeries{
+					{pts: heapPts, color: s.Hex("#2563eb"), fill: true},
+					{pts: goalPts, color: s.Hex("#7c3aed"), dashed: true},
+				})
+			}
+
+			// Goroutines count sparkline row
+			if len(gCountPts) > 0 {
+				l.waterfallCounterRow("Goroutines", fmt.Sprintf("%.0f", gPeak), s.Hex("#059669"), tr.Duration, []counterSeries{
+					{pts: gCountPts, color: s.Hex("#059669"), fill: false},
+				})
+			}
+
+			// Goroutine swimlanes
+			ui.For(l.visibleGoroutines, func(g *analysis.Goroutine) int64 { return g.ID }, func(g *analysis.Goroutine) {
+				l.goroutineSwimlane(tr, g)
+			})
+
+			ui.Show(func() bool { return len(l.visibleGoroutines.Get()) == 0 }, func() {
+				ui.Text("No goroutines match these filters.").
+					Style(s.Of(s.Padding(14), s.FontSize(13), s.TextColor(colorNavText)))
+			})
+		})
+	})
+}
+
+type counterSeries struct {
+	pts    []timePoint
+	color  s.Color
+	fill   bool
+	dashed bool
+}
+
+func (l *labWindow) waterfallCounterRow(label, peakText string, peakColor s.Color, duration int64, series []counterSeries) {
+	maxVal := 1.0
+	for _, ser := range series {
+		for _, pt := range ser.pts {
+			if pt.value > maxVal {
+				maxVal = pt.value
+			}
+		}
+	}
+	ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Height(28), s.Align(s.Center),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+	)).Children(func() {
+		ui.Row().Style(s.Of(
+			s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
+			s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
+		)).Children(func() {
+			ui.Text(label).Style(s.Of(s.FontSize(11), s.FontWeight(s.Semibold)))
+			ui.Text(peakText).Style(s.Of(s.FontSize(10), s.TextColor(peakColor), s.SingleLine(true)))
+		})
+		canvas := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Margin(0, 8, 0, 0)))
+		canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+			paintGridLines(p, r)
+			endNS := float64(duration) * l.progress.Peek() / 100.0
+			dur := max(float64(duration), 1)
+			for _, ser := range series {
+				var pts [][2]float32
+				var lastY float32
+				for _, pt := range ser.pts {
+					if float64(pt.time) > endNS {
+						break
+					}
+					px := r.X + float32(float64(pt.time)/dur)*r.W
+					py := r.Y + r.H - 3 - float32(pt.value/maxVal)*(r.H-6)
+					if len(pts) > 0 {
+						pts = append(pts, [2]float32{px, lastY})
+					}
+					pts = append(pts, [2]float32{px, py})
+					lastY = py
+				}
+				if len(pts) > 0 {
+					endX := r.X + float32(min(endNS, dur)/dur)*r.W
+					pts = append(pts, [2]float32{endX, lastY})
+					if ser.fill {
+						var area ui.Path
+						area.MoveTo(pts[0][0], r.Y+r.H)
+						for _, pt := range pts {
+							area.LineTo(pt[0], pt[1])
+						}
+						area.LineTo(pts[len(pts)-1][0], r.Y+r.H)
+						area.Close()
+						p.FillPath(&area, ser.color.Alpha(0.18))
+					}
+					p.StrokePolyline(pts, 1.3, ser.color)
+				}
+			}
+		})
+		ui.Effect(func() {
+			_ = l.progress.Get()
+			canvas.Repaint()
+		})
+	})
+}
+
+func (l *labWindow) goroutineSwimlane(tr *analysis.Trace, g *analysis.Goroutine) {
+	ui.Row().Style(s.Of(
+		s.Width(s.Fill), s.Height(28), s.Align(s.Center),
+		s.Dynamic(func() s.Attr {
+			ev := l.chosenEvent.Get()
+			if ev != nil && ev.G == g.ID {
+				return s.Background(s.LightDark(s.Hex("#eff6ff"), s.RGBA(37, 99, 235, 0.14)))
+			}
+			return s.Attr{}
+		}),
+	)).Children(func() {
+		// Clickable G<id> label
+		ui.ButtonBase().Label(fmt.Sprintf("Inspect intervals for G%d", g.ID)).
+			OnClick(func() {
+				for _, seg := range g.Segments {
+					if seg.End > seg.Start && seg.State != "NotExist" {
+						if ev := l.eventByID(seg.Event); ev != nil {
+							l.playing.Set(false)
+							l.selectEvent(ev)
+							return
+						}
+					}
+				}
+			}).
+			Style(s.Of(
+				s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Gap(5),
+				s.Justify(s.Start), s.Align(s.Center),
+				s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder),
+				s.Hover(s.Background(colorNavHover)), s.NoShrink(true),
+			)).
+			Children(func() {
+				ui.Text(fmt.Sprintf("G%d", g.ID)).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.FontWeight(s.Semibold)))
+				name := shortGoroutineName(g.Name)
+				if name == "" {
+					name = "Unnamed"
+				}
+				ui.Text(name).Style(s.Of(s.Grow(1), s.FontSize(10), s.TextColor(colorNavText), s.SingleLine(true)))
+			})
+
+		// Waterfall segments track
+		track := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Margin(0, 8, 0, 0), s.Cursor(s.CursorPointer)))
+		var trackWidth float32
+		track.Draw(func(p *ui.Painter, r ui.Rect) {
+			trackWidth = r.W
+			paintGridLines(p, r)
+			dur := max(float64(tr.Duration), 1)
+			prog := l.progress.Peek()
+			endNS := int64(dur * prog / 100.0)
+			chosen := l.chosenEvent.Peek()
+			white := s.RGB(255, 255, 255)
+			outline := p.Theme().Resolve(s.Palette.Text)
+
+			for _, seg := range g.Segments {
+				if seg.Start >= endNS || seg.End <= seg.Start || seg.State == "NotExist" {
+					continue
+				}
+				ev := l.eventByID(seg.Event)
+				x0 := r.X + float32(float64(seg.Start)/dur)*r.W
+				segEnd := min(seg.End, endNS)
+				w := max(float32(float64(segEnd-seg.Start)/dur)*r.W, 1.5)
+				bar := ui.Rect{X: x0, Y: r.Y + 5, W: w, H: 18}
+				col := waterfallStateColor(seg.State)
+				if seg.State == "Waiting" {
+					reason := ""
+					if ev != nil {
+						reason = ev.Reason
+					}
+					col = waitReasonColor(reason)
+				}
+				p.Fill(bar, col.Alpha(0.92), 4)
+				if chosen != nil && chosen.ID == seg.Event {
+					p.Fill(ui.Rect{X: bar.X - 1, Y: bar.Y - 1, W: bar.W + 2, H: 1.5}, outline, 0)
+					p.Fill(ui.Rect{X: bar.X - 1, Y: bar.Y + bar.H - 0.5, W: bar.W + 2, H: 1.5}, outline, 0)
+				}
+				if w > 38 {
+					lbl := ""
+					if seg.State == "Waiting" {
+						if ev != nil && ev.Reason != "" {
+							lbl = ev.Reason
+						} else {
+							lbl = "waiting"
+						}
+					} else if seg.State == "Syscall" {
+						lbl = "syscall"
+					}
+					if lbl != "" {
+						tl := p.ShapeText(lbl, s.Of(s.FontSize(10), s.FontWeight(s.Medium)), 0)
+						if tl.Width+8 <= w {
+							p.Text(tl, bar.X+4, bar.Y+(bar.H-tl.Height)/2, white)
+						}
+					}
+				}
+			}
+
+			if prog < 100 {
+				px := r.X + float32(prog/100.0)*r.W
+				p.Line(px, r.Y, px, r.Y+r.H, 1.5, colorBrandBlue)
+			}
+		})
+		track.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress || trackWidth <= 0 {
+				return
+			}
+			clickTime := int64(float64(ev.X/trackWidth) * float64(tr.Duration))
+			for _, seg := range g.Segments {
+				if seg.End > seg.Start && seg.State != "NotExist" && clickTime >= seg.Start && clickTime <= seg.End {
+					if recorded := l.eventByID(seg.Event); recorded != nil {
+						l.playing.Set(false)
+						l.selectEvent(recorded)
+						return
+					}
+				}
+			}
+		})
+		ui.Effect(func() {
+			_ = l.progress.Get()
+			_ = l.chosenEvent.Get()
+			_ = l.timelineZoom.Get()
+			track.Repaint()
+		})
+	})
+}
+
+func paintGridLines(p *ui.Painter, r ui.Rect) {
+	lineCol := p.Theme().Resolve(colorCardBorder).Alpha(0.65)
+	for i := 1; i <= 3; i++ {
+		x := r.X + (float32(i)/4.0)*r.W
+		p.Line(x, r.Y, x, r.Y+r.H, 1, lineCol)
+	}
+}
+
+func (l *labWindow) selectedIntervalCard(tr *analysis.Trace) {
+	ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Padding(12, 14), s.Radius(8), s.Gap(4),
+		s.Background(s.LightDark(s.Hex("#eff6ff"), s.RGBA(37, 99, 235, 0.10))),
+		s.BorderWidth(1), s.BorderColor(s.LightDark(s.Hex("#bfdbfe"), s.RGBA(59, 130, 246, 0.30))),
+	)).Children(func() {
+		ui.Show(func() bool { return l.chosenEvent.Get() == nil }, func() {
+			ui.Text("Select an interval or goroutine to inspect its activity.").
+				Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+		}, func() {
+			ui.Text(func() string {
+				ev, seg := l.chosenEvent.Get(), l.selectedSegment.Get()
+				if ev == nil || seg == nil {
+					return "Select an interval or goroutine to inspect its activity."
+				}
+				return fmt.Sprintf("G%d · %s · %s", ev.G, seg.State, formatNS(seg.End-seg.Start))
+			}).Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold)))
+
+			ui.Text(func() string {
+				seg := l.selectedSegment.Get()
+				if seg == nil {
+					return ""
+				}
+				txt := fmt.Sprintf("%s to %s", formatNS(seg.Start), formatNS(seg.End))
+				if seg.Open {
+					txt += " · Ends at the capture boundary"
+				}
+				return txt
+			}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+
+			ui.Show(func() bool {
+				ev := l.chosenEvent.Get()
+				return ev != nil && ev.Reason != ""
+			}, func() {
+				ui.Text(func() string {
+					if ev := l.chosenEvent.Get(); ev != nil {
+						return ev.Reason
+					}
+					return ""
+				}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			})
+
+			ui.Show(func() bool {
+				_, idx, total := l.selectedSegmentPosition()
+				return total > 0 && idx >= 0
+			}, func() {
+				ui.Row().Style(s.Of(s.Gap(8), s.Align(s.Center), s.Padding(6, 0, 0, 0))).Children(func() {
+					ui.ButtonBase().Label("Previous interval").
+						Disabled(func() bool {
+							_, idx, _ := l.selectedSegmentPosition()
+							return idx <= 0
+						}).
+						OnClick(func() { l.stepSelectedInterval(-1) }).
+						Style(s.Of(s.Padding(4, 8), s.Radius(6), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))).
+						Children(func() { ui.Icon(iconArrowLeft).Style(s.Of(s.Width(13), s.Height(13))) })
+
+					ui.Text(func() string {
+						gID, idx, total := l.selectedSegmentPosition()
+						return fmt.Sprintf("Interval %d of %d · G%d", idx+1, total, gID)
+					}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+
+					ui.ButtonBase().Label("Next interval").
+						Disabled(func() bool {
+							_, idx, total := l.selectedSegmentPosition()
+							return idx < 0 || idx >= total-1
+						}).
+						OnClick(func() { l.stepSelectedInterval(1) }).
+						Style(s.Of(s.Padding(4, 8), s.Radius(6), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))).
+						Children(func() { ui.Icon(iconArrowRight).Style(s.Of(s.Width(13), s.Height(13))) })
+				})
+			})
+		})
+	})
+}
+
+func (l *labWindow) timelineLegendAndTransport(tr *analysis.Trace) {
+	reasonsSeen := map[string]bool{}
+	var waitReasons []string
+	for _, ev := range tr.Events {
+		if ev.To == "Waiting" && !reasonsSeen[ev.Reason] {
+			reasonsSeen[ev.Reason] = true
+			waitReasons = append(waitReasons, ev.Reason)
+		}
+	}
+	sort.Strings(waitReasons)
+
+	ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Padding(12, 0), s.Gap(12),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(colorCardBorder),
+	)).Children(func() {
+		// Legend pills
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true))).Children(func() {
+			for _, st := range []string{"Running", "Runnable", "Syscall"} {
+				l.legendPill(st, waterfallStateColor(st))
+			}
+			for _, reason := range waitReasons {
+				lbl := "Waiting"
+				if reason != "" {
+					lbl = "Waiting: " + reason
+				}
+				l.legendPill(lbl, waitReasonColor(reason))
+			}
+		})
+
+		// Transport controls
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true))).Children(func() {
+			ui.ButtonBase().Label("Previous recorded event").
+				OnClick(func() { l.stepPlayback(-1) }).
+				Style(s.Of(
+					s.Width(34), s.Height(34), s.Radius(6),
+					s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+					s.Hover(s.Background(colorNavHover)),
+				)).
+				Children(func() { ui.Icon(iconArrowLeft).Style(s.Of(s.Width(14), s.Height(14))) })
+
+			ui.ButtonBase().Label("Play or pause timeline").
+				OnClick(func() { l.togglePlayback(ui.Current()) }).
+				Style(s.Of(
+					s.Padding(7, 12), s.Height(34), s.Radius(6), s.Gap(6),
+					s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+					s.Hover(s.Background(colorNavHover)),
+				)).
+				Children(func() {
+					ui.Icon(func() *ui.SVG {
+						if l.playing.Get() {
+							return iconPause
+						}
+						return iconPlay
+					}).Style(s.Of(s.Width(13), s.Height(13)))
+					ui.Text(func() string {
+						if l.playing.Get() {
+							return "Pause"
+						}
+						if l.progress.Get() >= 100 {
+							return "Replay"
+						}
+						return "Play"
+					}).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+				})
+
+			ui.ButtonBase().Label("Next recorded event").
+				OnClick(func() { l.stepPlayback(1) }).
+				Style(s.Of(
+					s.Width(34), s.Height(34), s.Radius(6),
+					s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+					s.Hover(s.Background(colorNavHover)),
+				)).
+				Children(func() { ui.Icon(iconArrowRight).Style(s.Of(s.Width(14), s.Height(14))) })
+
+			ui.Spacer()
+
+			ui.Text(func() string {
+				curNS := int64(float64(tr.Duration) * l.progress.Get() / 100.0)
+				return fmt.Sprintf("%.2f µs of %s", float64(curNS)/1000.0, formatNS(tr.Duration))
+			}).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.TextColor(colorNavText)))
+		})
+
+		ui.ProgressBar(func() float64 { return l.progress.Get() / 100.0 }).
+			Style(s.Of(s.Width(s.Fill), s.Height(4)))
+	})
+}
+
+func (l *labWindow) legendPill(label string, col s.Color) {
+	ui.Row().Style(s.Of(
+		s.Padding(3, 9), s.Radius(999), s.Gap(6), s.Align(s.Center),
+		s.Background(colorBannerBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+	)).Children(func() {
+		ui.Box().Style(s.Of(s.Width(7), s.Height(7), s.Radius(2), s.Background(col)))
+		ui.Text(label).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+	})
+}
+
+func (l *labWindow) timelineSummaryGrid(tr *analysis.Trace) {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+			l.metricCard("Goroutines", fmt.Sprintf("%d", len(tr.Goroutines)))
+			l.metricCard("Trace duration", formatNS(tr.Duration))
+		})
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+			l.metricCard("Events", fmt.Sprintf("%d", len(tr.Events)))
+			l.metricCard("Total waiting", formatNS(waitingTimeNS(tr)))
+		})
+	})
+}
+
+func (l *labWindow) metricCard(label, value string) {
+	ui.Column().Style(s.Of(
+		s.Grow(1), s.Padding(14, 16), s.Radius(10), s.Gap(4), s.Background(colorBannerBg),
+	)).Children(func() {
+		ui.Text(label).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+		ui.Text(value).Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+	})
+}
+
+func (l *labWindow) gmpTabView() {
+	ui.Dynamic(func() {
+		tr := l.trace.Get()
+		if tr == nil {
+			l.emptyStateCard(
+				iconBoxes,
+				"See how Go schedules goroutines",
+				"G means goroutine, M means operating-system thread, and P is the runtime resource a thread needs to execute Go code. Capture a trace to inspect running and waiting times and the thread and processor IDs recorded for each goroutine.",
+				"Capture a scheduler trace",
+				func() { l.runExperiment(ui.Current(), map[string]string{"mode": "trace"}) },
+			)
+			return
+		}
+		procRows := buildProcessorRows(tr)
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(14))).Children(func() {
+			ui.Column().Style(s.Of(s.Gap(4))).Children(func() {
+				ui.Text("Scheduler").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+				ui.Text("Each row is a runtime processor (P). A bar shows which goroutine ran on it and when. Select a bar or a goroutine below to inspect its recorded events and stack.").
+					Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+			})
+
+			if len(procRows) > 0 {
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
+					ui.Textf("%d processors", len(procRows)).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					ui.Spacer()
+					l.zoomControlBar()
+				})
+
+				ui.Box().Style(s.Of(
+					s.Width(s.Fill), s.MaxHeight(260), s.Radius(10),
+					s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+					s.Overflow(s.Scroll),
+				)).Children(func() {
+					ui.Column().Style(s.Of(
+						s.Dynamic(func() s.Attr {
+							z := l.timelineZoom.Get()
+							if z <= 1 {
+								return s.Width(s.Fill)
+							}
+							return s.Width(float32(560 * z))
+						}),
+					)).Children(func() {
+						ui.Row().Style(s.Of(
+							s.Width(s.Fill), s.Height(30), s.Align(s.Center),
+							s.Background(colorBannerBg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+						)).Children(func() {
+							ui.Box().Style(s.Of(
+								s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center),
+								s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
+							)).Children(func() {
+								ui.Text("Processor").Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+							})
+							ui.Textf("0.0 µs → %s", formatNS(tr.Duration)).
+								Style(s.Of(s.Padding(0, 8), s.FontSize(10), s.TextColor(colorNavText)))
+						})
+
+						for _, pr := range procRows {
+							row := pr
+							l.processorSwimlane(tr, row)
+						}
+					})
+				})
+			}
+
+			// Filter + Goroutine table
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center))).Children(func() {
+				ui.TextInput(l.filter).Placeholder("Find a goroutine…").Label("Filter scheduler goroutines").
+					Style(s.Of(s.Grow(1), s.FontSize(13)))
+				ui.Text(func() string {
+					return fmt.Sprintf("%d goroutines", len(l.schedulerRows.Get()))
+				}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			})
+
+			l.schedulerTable(tr)
+
+			// Recorded running events
+			coEvents := ui.CollapsibleBase(l.runningEventsOpen)
+			coEvents.Trigger.Label("Recorded running events").Style(s.Of(s.Padding(4, 2), s.Gap(6), s.Align(s.Center))).Children(func() {
+				ui.Icon(iconChevronRight).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+				ui.Text("Recorded running events").Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
+			})
+			coEvents.Panel(func(panel ui.Element) {
+				panel.Style(s.Of(s.Width(s.Fill), s.Gap(4)))
+				count := 0
+				for i := range tr.Events {
+					if tr.Events[i].To != "Running" {
+						continue
+					}
+					ev := &tr.Events[i]
+					l.eventRowButton(ev)
+					count++
+					if count >= 24 {
+						break
+					}
+				}
+			})
+
+			// Goroutine creation relationships
+			coCreation := ui.CollapsibleBase(l.creationOpen)
+			coCreation.Trigger.Label("Goroutine creation relationships").Style(s.Of(s.Padding(4, 2), s.Gap(6), s.Align(s.Center))).Children(func() {
+				ui.Icon(iconChevronRight).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+				ui.Text("Goroutine creation relationships").Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
+			})
+			coCreation.Panel(func(panel ui.Element) {
+				panel.Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Wrap(true), s.Gap(6)))
+				for _, g := range tr.Goroutines {
+					if g == nil || g.Parent < 0 {
+						continue
+					}
+					gItem := g
+					ui.ButtonBase().Label(fmt.Sprintf("G%d to G%d", gItem.Parent, gItem.ID)).
+						OnClick(func() {
+							for i := range tr.Events {
+								if tr.Events[i].G == gItem.ID && tr.Events[i].From == "NotExist" {
+									l.selectEvent(&tr.Events[i])
+									return
+								}
+							}
+						}).
+						Style(s.Of(s.Padding(5, 8), s.Radius(6), s.Gap(4), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))).
+						Children(func() {
+							ui.Textf("G%d", gItem.Parent).Style(s.Of(s.FontSize(12)))
+							ui.Icon(iconArrowRight).Style(s.Of(s.Width(12), s.Height(12)))
+							ui.Textf("G%d", gItem.ID).Style(s.Of(s.FontSize(12)))
+						})
+				}
+			})
+		})
+	})
+}
+
+func (l *labWindow) processorSwimlane(tr *analysis.Trace, row processorRow) {
+	ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(28), s.Align(s.Center))).Children(func() {
+		ui.Row().Style(s.Of(
+			s.Width(108), s.Height(s.Fill), s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
+			s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorCardBorder), s.NoShrink(true),
+		)).Children(func() {
+			ui.Textf("P%d", row.p).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.FontWeight(s.Semibold)))
+			ui.Textf("%d g", row.goroutines).Style(s.Of(s.FontSize(10), s.TextColor(colorNavText)))
+		})
+		track := ui.Box().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.Margin(0, 8, 0, 0), s.Cursor(s.CursorPointer)))
+		var trackW float32
+		track.Draw(func(p *ui.Painter, r ui.Rect) {
+			trackW = r.W
+			paintGridLines(p, r)
+			dur := max(float64(tr.Duration), 1)
+			chosen := l.chosenEvent.Peek()
+			white := s.RGB(255, 255, 255)
+			outline := p.Theme().Resolve(s.Palette.Text)
+			for _, run := range row.runs {
+				x0 := r.X + float32(float64(run.segment.Start)/dur)*r.W
+				w := max(float32(float64(run.segment.End-run.segment.Start)/dur)*r.W, 1.5)
+				bar := ui.Rect{X: x0, Y: r.Y + 5, W: w, H: 18}
+				p.Fill(bar, goroutineLaneColor(run.g), 4)
+				if chosen != nil && chosen.ID == run.segment.Event {
+					p.Fill(ui.Rect{X: bar.X - 1, Y: bar.Y - 1, W: bar.W + 2, H: 1.5}, outline, 0)
+				}
+				if w > 24 {
+					tl := p.ShapeText(fmt.Sprintf("G%d", run.g), s.Of(s.FontSize(10)), 0)
+					if tl.Width+6 <= w {
+						p.Text(tl, bar.X+3, bar.Y+(bar.H-tl.Height)/2, white)
+					}
+				}
+			}
+		})
+		track.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress || trackW <= 0 {
+				return
+			}
+			clickTime := int64(float64(ev.X/trackW) * float64(tr.Duration))
+			for _, run := range row.runs {
+				if clickTime >= run.segment.Start && clickTime <= run.segment.End {
+					if recorded := l.eventByID(run.segment.Event); recorded != nil {
+						l.selectEvent(recorded)
+						return
+					}
+				}
+			}
+		})
+		ui.Effect(func() {
+			_ = l.chosenEvent.Get()
+			_ = l.timelineZoom.Get()
+			track.Repaint()
+		})
+	})
+}
+
+func (l *labWindow) schedulerTable(tr *analysis.Trace) {
+	ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Overflow(s.Clip),
+	)).Children(func() {
+		ui.Row().Style(s.Of(
+			s.Width(s.Fill), s.Padding(8, 12), s.Background(colorBannerBg),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+		)).Children(func() {
+			ui.Text("Goroutine").Style(s.Of(s.Width(100), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText)))
+			ui.Text("Run · wait").Style(s.Of(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText)))
+			ui.Text("P").Style(s.Of(s.Width(90), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText), s.TextAlign(s.End)))
+		})
+
+		ui.Dynamic(func() {
+			rows := l.schedulerRows.Get()
+			pages := max(1, (len(rows)+9)/10)
+			page := min(l.schedulerPage.Get(), pages-1)
+			start := page * 10
+			end := min(len(rows), start+10)
+			for _, g := range rows[start:end] {
+				gItem := g
+				var runNS, waitNS int64
+				pSeen := map[int64]bool{}
+				var pLabels []string
+				var firstEv int = -1
+				for _, seg := range gItem.Segments {
+					if firstEv < 0 && l.eventByID(seg.Event) != nil {
+						firstEv = seg.Event
+					}
+					d := max(0, seg.End-seg.Start)
+					switch seg.State {
+					case "Running":
+						runNS += d
+						if seg.P >= 0 && !pSeen[seg.P] {
+							pSeen[seg.P] = true
+							pLabels = append(pLabels, fmt.Sprintf("P%d", seg.P))
+						}
+					case "Waiting":
+						waitNS += d
+					}
+				}
+				pStr := "—"
+				if len(pLabels) > 0 {
+					pStr = strings.Join(pLabels, ", ")
+				}
+				dur := max(float64(tr.Duration), 1)
+				runPct := min(100, float32(float64(runNS)/dur*100))
+				waitPct := min(100-runPct, float32(float64(waitNS)/dur*100))
+
+				ui.Row().Style(s.Of(
+					s.Width(s.Fill), s.Padding(8, 12), s.Align(s.Center),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+				)).Children(func() {
+					ui.ButtonBase().Label(fmt.Sprintf("G%d", gItem.ID)).OnClick(func() {
+						if ev := l.eventByID(firstEv); ev != nil {
+							l.selectEvent(ev)
+						}
+					}).Style(s.Of(s.Width(100), s.Justify(s.Start), s.Hover(s.TextColor(colorBrandBlue)))).
+						Children(func() { ui.Textf("G%d", gItem.ID).Style(s.Of(s.FontSize(12), s.Font("monospace"))) })
+
+					ui.Column().Style(s.Of(s.Grow(1), s.Gap(4))).Children(func() {
+						ui.Textf("%s · %s", formatNS(runNS), formatNS(waitNS)).Style(s.Of(s.FontSize(12)))
+						ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(4), s.Radius(999), s.Background(colorBannerBg), s.Overflow(s.Clip))).Children(func() {
+							if runPct > 0 {
+								ui.Box().Style(s.Of(s.Width(s.Percent(runPct)), s.Height(s.Fill), s.Background(waterfallStateColor("Running"))))
+							}
+							if waitPct > 0 {
+								ui.Box().Style(s.Of(s.Width(s.Percent(waitPct)), s.Height(s.Fill), s.Background(waterfallStateColor("Waiting"))))
+							}
+						})
+					})
+
+					ui.Text(pStr).Style(s.Of(s.Width(90), s.FontSize(12), s.TextColor(colorNavText), s.TextAlign(s.End)))
+				})
+			}
+		})
+	})
+
+	ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
+		ui.Text(func() string {
+			pages := max(1, (len(l.schedulerRows.Get())+9)/10)
+			cur := min(l.schedulerPage.Get(), pages-1)
+			return fmt.Sprintf("Page %d of %d", cur+1, pages)
+		}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+		ui.Spacer()
+		ui.ButtonBase().Label("Previous goroutine page").
+			Disabled(func() bool { return l.schedulerPage.Get() <= 0 }).
+			OnClick(func() { l.schedulerPage.Set(max(0, l.schedulerPage.Peek()-1)) }).
+			Style(s.Of(s.Padding(5, 8), s.Radius(6), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))).
+			Children(func() { ui.Icon(iconArrowLeft).Style(s.Of(s.Width(13), s.Height(13))) })
+		ui.ButtonBase().Label("Next goroutine page").
+			Disabled(func() bool {
+				pages := max(1, (len(l.schedulerRows.Get())+9)/10)
+				return l.schedulerPage.Get()+1 >= pages
+			}).
+			OnClick(func() { l.schedulerPage.Set(l.schedulerPage.Peek() + 1) }).
+			Style(s.Of(s.Padding(5, 8), s.Radius(6), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))).
+			Children(func() { ui.Icon(iconArrowRight).Style(s.Of(s.Width(13), s.Height(13))) })
+	})
+}
+
+func (l *labWindow) eventRowButton(ev *analysis.Event) {
+	target := ev.To
+	if target == "" {
+		target = ev.Kind
+	}
+	sub := ev.Reason
+	if sub == "" {
+		sub = ev.Category
+	}
+	ui.ButtonBase().Label(fmt.Sprintf("%s G%d %s", formatNS(ev.Time), ev.G, target)).
+		OnClick(func() { l.selectEvent(ev) }).
+		Style(s.Of(
+			s.Width(s.Fill), s.Padding(7, 10), s.Radius(6), s.Gap(10), s.Align(s.Center),
+			s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)),
+		)).
+		Children(func() {
+			ui.Text(formatNS(ev.Time)).Style(s.Of(s.Width(76), s.FontSize(11), s.Font("monospace"), s.TextColor(colorNavText)))
+			ui.Textf("G%d", ev.G).Style(s.Of(s.Width(42), s.FontSize(12)))
+			ui.Text(target).Style(s.Of(s.FontSize(12), s.FontWeight(s.Semibold)))
+			ui.Text(sub).Style(s.Of(s.Grow(1), s.FontSize(12), s.TextColor(colorNavText), s.SingleLine(true)))
+			ui.Textf("P%d · M%d", ev.P, ev.M).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+		})
+}
+
+func (l *labWindow) memoryTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(16))).Children(func() {
+		ui.Column().Style(s.Of(s.Align(s.Center), s.Gap(6), s.Padding(8, 0))).Children(func() {
+			ui.Icon(iconMemoryStick).Style(s.Of(s.Width(28), s.Height(28), s.TextColor(colorBrandBlue)))
+			ui.Text("Memory & garbage collection").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+			ui.Text("Collect profiles to find functions that allocate memory, or run with GC diagnostics to inspect collection activity. Change GOGC and repeat the run to compare results.").
+				Style(s.Of(s.FontSize(13), s.TextColor(colorNavText), s.MaxWidth(540), s.TextAlign(s.Center)))
+		})
+
+		ui.Dynamic(func() {
+			tr := l.trace.Get()
+			if tr == nil {
+				return
+			}
+			h, g := extractMetricSeries(tr)
+			if len(h) > 0 || len(g) > 0 {
+				l.heapTrendChart(tr)
+			}
+		})
+
+		ui.Dynamic(func() {
+			r := l.report.Get()
+			if r != nil && len(r.Stats) > 0 {
+				co := ui.CollapsibleBase(l.statsOpen)
+				co.Trigger.Label("Run statistics").Style(s.Of(s.Padding(4, 2), s.Gap(6), s.Align(s.Center))).Children(func() {
+					ui.Icon(iconChevronRight).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+					ui.Text("Run statistics").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				})
+				co.Panel(func(panel ui.Element) {
+					panel.Style(s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Wrap(true), s.Gap(8)))
+					keys := make([]string, 0, len(r.Stats))
+					for k := range r.Stats {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					for _, k := range keys {
+						l.metricCard(k, statString(r.Stats[k]))
+					}
+				})
+			}
+		})
+
+		// Action buttons matching web Memory & GC view
+		ui.Row().Style(s.Of(s.Gap(8), s.Wrap(true), s.Align(s.Center))).Children(func() {
+			l.compactActionButton("Collect memory profiles", iconLayers, func() {
+				l.runExperiment(ui.Current(), map[string]string{"mode": "profile"})
+			})
+			l.compactActionButton("Run with GC diagnostics", iconActivity, func() {
+				l.runExperiment(ui.Current(), map[string]string{"mode": "gc"})
+			})
+			l.compactActionButton("Inspect escape analysis", iconBraces, func() {
+				l.setMode("escape")
+				l.activeView.Set(viewCompiler)
+			})
+		})
+	})
+}
+
+func (l *labWindow) heapTrendChart(tr *analysis.Trace) {
+	heapPts, goalPts := extractMetricSeries(tr)
+	maxVal := 1.0
+	for _, pt := range heapPts {
+		if pt.value > maxVal {
+			maxVal = pt.value
+		}
+	}
+	for _, pt := range goalPts {
+		if pt.value > maxVal {
+			maxVal = pt.value
+		}
+	}
+	maxVal *= 1.1
+
+	ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Padding(16), s.Radius(10), s.Gap(10),
+		s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorMainBg),
+	)).Children(func() {
+		ui.Text("Heap memory").Style(s.Of(s.FontSize(15), s.FontWeight(s.Medium)))
+		ui.Text("Heap in use and the last recorded GC target.").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(16))).Children(func() {
+			if len(heapPts) > 0 {
+				l.metricCard("Heap in use", formatMiB(heapPts[len(heapPts)-1].value))
+			}
+			if len(goalPts) > 0 {
+				l.metricCard("GC target", formatMiB(goalPts[len(goalPts)-1].value))
+			}
+		})
+
+		plot := ui.Box().Style(s.Of(
+			s.Width(s.Fill), s.Height(150), s.Radius(8), s.Background(colorBannerBg),
+		))
+		var plotRect ui.Rect
+		plot.Draw(func(p *ui.Painter, r ui.Rect) {
+			plotRect = r
+			dur := max(float64(tr.Duration), 1)
+			drawSeries := func(pts []timePoint, col s.Color, step, fill bool) {
+				if len(pts) == 0 {
+					return
+				}
+				var line [][2]float32
+				var prevY float32
+				for i, pt := range pts {
+					px := r.X + 8 + float32(float64(pt.time)/dur)*(r.W-16)
+					py := r.Y + r.H - 10 - float32(pt.value/maxVal)*(r.H-20)
+					if step && i > 0 {
+						line = append(line, [2]float32{px, prevY})
+					}
+					line = append(line, [2]float32{px, py})
+					prevY = py
+				}
+				if step {
+					line = append(line, [2]float32{r.X + r.W - 8, prevY})
+				}
+				if fill && len(line) > 1 {
+					var area ui.Path
+					area.MoveTo(line[0][0], r.Y+r.H-10)
+					for _, pt := range line {
+						area.LineTo(pt[0], pt[1])
+					}
+					area.LineTo(line[len(line)-1][0], r.Y+r.H-10)
+					area.Close()
+					p.FillPath(&area, col.Alpha(0.20))
+				}
+				p.StrokePolyline(line, 1.5, col)
+				for _, pt := range pts {
+					px := r.X + 8 + float32(float64(pt.time)/dur)*(r.W-16)
+					py := r.Y + r.H - 10 - float32(pt.value/maxVal)*(r.H-20)
+					p.Fill(ui.Rect{X: px - 3, Y: py - 3, W: 6, H: 6}, col, 3)
+				}
+			}
+			drawSeries(heapPts, s.Hex("#2563eb"), false, true)
+			drawSeries(goalPts, s.Hex("#7c3aed"), true, false)
+		})
+		plot.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress || plotRect.W <= 16 {
+				return
+			}
+			dur := max(float64(tr.Duration), 1)
+			var best *analysis.Event
+			bestDist := float32(1e9)
+			for _, list := range [][]timePoint{heapPts, goalPts} {
+				for _, pt := range list {
+					px := 8 + float32(float64(pt.time)/dur)*(plotRect.W-16)
+					d := float32(math.Abs(float64(ev.X - px)))
+					if d < bestDist && d < 18 {
+						bestDist = d
+						best = pt.event
+					}
+				}
+			}
+			if best != nil {
+				l.selectEvent(best)
+			}
+		})
+		ui.Row().Style(s.Of(s.Width(s.Fill))).Children(func() {
+			ui.Text(formatNS(0)).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+			ui.Spacer()
+			ui.Text(formatNS(tr.Duration)).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+		})
+	})
+}
+
+func (l *labWindow) profilesTabView() {
+	ui.Dynamic(func() {
+		r := l.report.Get()
+		if r == nil || len(r.Profiles) == 0 {
+			l.emptyStateCard(
+				iconLayers,
+				"No profiles collected",
+				"Collect CPU and memory profiles to find where your program spends time or allocates memory. Choose a profile and sample type, then filter the function list. You can also import an existing pprof file.",
+				"Collect profiles",
+				func() { l.runExperiment(ui.Current(), map[string]string{"mode": "profile"}) },
+			)
+			return
+		}
+		keys := make([]string, 0, len(r.Profiles))
+		for k := range r.Profiles {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		chosenKey := l.profileKey.Get()
+		if chosenKey == "" || r.Profiles[chosenKey] == nil {
+			chosenKey = keys[0]
+		}
+		prof := r.Profiles[chosenKey]
+		if prof == nil {
+			return
+		}
+		sampleOpts := make([]string, len(prof.Types))
+		for i, t := range prof.Types {
+			unit := ""
+			if i < len(prof.Units) {
+				unit = prof.Units[i]
+			}
+			sampleOpts[i] = t + " · " + unit
+		}
+
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+			ui.Text("Inspect function samples").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+			ui.Text("Choose a profile and sample type, then filter by function name. Flat values describe samples attributed to the function itself; cumulative values include callees.").
+				Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center))).Children(func() {
+				l.compactSelect(l.profileKey, "Profile", keys, func(_ string) {
+					l.profileSampleIdx.Set(0)
+					l.flameZoomPath.Set("")
+				})
+				if len(sampleOpts) > 0 {
+					l.compactSelect(l.profileSampleLabel, "Sample type", sampleOpts, func(chosen string) {
+						for i, o := range sampleOpts {
+							if o == chosen {
+								l.profileSampleIdx.Set(i)
+								break
+							}
+						}
+					})
+				}
+				ui.TextInput(l.profileSearch).Placeholder("Filter functions…").Label("Filter profile functions").
+					Style(s.Of(s.Grow(1), s.MinWidth(140), s.FontSize(13)))
+			})
+
+			if len(prof.Samples) == 0 {
+				l.noticeBanner("No samples were recorded. Short programs may finish before a CPU sample is taken.", false)
+			}
+
+			// Interactive Flamegraph
+			l.flamegraphView(prof)
+
+			// Function samples table
+			ui.Dynamic(func() {
+				idx := l.profileSampleIdx.Get()
+				if idx < 0 || idx >= len(prof.Types) {
+					idx = 0
+				}
+				q := strings.ToLower(strings.TrimSpace(l.profileSearch.Get()))
+				rows := make([]*analysis.Function, 0, len(prof.Functions))
+				for _, fn := range prof.Functions {
+					if q == "" || strings.Contains(strings.ToLower(fn.Name), q) {
+						rows = append(rows, fn)
+					}
+				}
+				sort.Slice(rows, func(i, j int) bool {
+					return sampleAt(rows[i].Cumulative, idx) > sampleAt(rows[j].Cumulative, idx)
+				})
+				total := max(sampleAt(prof.Total, idx), 1)
+
+				ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Overflow(s.Clip),
+				)).Children(func() {
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Background(colorBannerBg), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder))).Children(func() {
+						ui.Text("Function").Style(s.Of(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText)))
+						ui.Text("Flat").Style(s.Of(s.Width(80), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText), s.TextAlign(s.End)))
+						ui.Text("Cumulative").Style(s.Of(s.Width(96), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText), s.TextAlign(s.End)))
+					})
+					for _, fn := range rows[:min(50, len(rows))] {
+						flat := sampleAt(fn.Flat, idx)
+						cum := sampleAt(fn.Cumulative, idx)
+						pct := min(100, max(0, float32(float64(cum)/float64(total)*100)))
+						ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder))).Children(func() {
+							ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
+								ui.Text(fn.Name).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.SingleLine(true)))
+								ui.Textf("%d", flat).Style(s.Of(s.Width(80), s.FontSize(12), s.TextAlign(s.End)))
+								ui.Textf("%d", cum).Style(s.Of(s.Width(96), s.FontSize(12), s.TextAlign(s.End)))
+							})
+							if pct > 0 {
+								ui.Box().Style(s.Of(s.Width(s.Percent(pct)), s.Height(3), s.Radius(2), s.Background(packageColor(fn.Name, 58))))
+							}
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+func sampleAt(vals []int64, idx int) int64 {
+	if idx < 0 || idx >= len(vals) {
+		return 0
+	}
+	return vals[idx]
+}
+
+type flameRect struct {
+	box  ui.Rect
+	name string
+	val  int64
+}
+
+func (l *labWindow) flamegraphView(prof *analysis.Profile) {
+	type placed struct {
+		node  *flameNode
+		depth int
+		xFrac float32
+		wFrac float32
+	}
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
+			ui.Text("Flamegraph").Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
+			ui.Spacer()
+			ui.Show(func() bool { return l.flameZoomPath.Get() != "" }, func() {
+				ui.Button("Reset zoom").OnClick(func() { l.flameZoomPath.Set("") })
+			})
+		})
+
+		canvas := ui.Box().Style(s.Of(
+			s.Width(s.Fill), s.Height(180), s.Radius(8),
+			s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorBannerBg),
+			s.Cursor(s.CursorPointer),
+		))
+		var boxes []flameRect
+		canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+			boxes = boxes[:0]
+			idx := l.profileSampleIdx.Peek()
+			root := buildProfileTree(prof, idx)
+			if root.value <= 0 {
+				return
+			}
+			focusName := l.flameZoomPath.Peek()
+			focus := root
+			if focusName != "" {
+				var find func(*flameNode) *flameNode
+				find = func(n *flameNode) *flameNode {
+					if n.name == focusName {
+						return n
+					}
+					for _, c := range n.children {
+						if got := find(c); got != nil {
+							return got
+						}
+					}
+					return nil
+				}
+				if got := find(root); got != nil {
+					focus = got
+				}
+			}
+			var queue []placed
+			queue = append(queue, placed{node: focus, depth: 0, xFrac: 0, wFrac: 1})
+			const rowH = float32(20)
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				y := r.Y + r.H - float32(cur.depth+1)*(rowH+2) - 4
+				if y < r.Y+4 {
+					continue
+				}
+				x := r.X + 4 + cur.xFrac*(r.W-8)
+				w := max(cur.wFrac*(r.W-8)-1, 1)
+				rect := ui.Rect{X: x, Y: y, W: w, H: rowH}
+				boxes = append(boxes, flameRect{box: rect, name: cur.node.name, val: cur.node.value})
+				col := packageColor(cur.node.name, 74)
+				if cur.node == focus {
+					col = s.Hex("#0055ff")
+				}
+				p.Fill(rect, col, 3)
+				if w > 34 {
+					tl := p.ShapeText(shortGoroutineName(cur.node.name), s.Of(s.FontSize(10)), w-6)
+					txtCol := s.RGB(18, 18, 22)
+					if cur.node == focus {
+						txtCol = s.RGB(255, 255, 255)
+					}
+					p.Text(tl, rect.X+4, rect.Y+(rect.H-tl.Height)/2, txtCol)
+				}
+				sort.Slice(cur.node.children, func(i, j int) bool {
+					return cur.node.children[i].value > cur.node.children[j].value
+				})
+				offset := cur.xFrac
+				for _, ch := range cur.node.children {
+					wf := cur.wFrac * (float32(ch.value) / float32(max(cur.node.value, 1)))
+					if wf*(r.W-8) >= 2 {
+						queue = append(queue, placed{node: ch, depth: cur.depth + 1, xFrac: offset, wFrac: wf})
+					}
+					offset += wf
+				}
+			}
+		})
+		canvas.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress {
+				return
+			}
+			for _, b := range boxes {
+				if ev.X >= 0 && ev.Y >= 0 && b.box.W > 0 {
+					// PointerEvent.X/Y are relative to element; check relative coords by comparing height/offset if needed.
+					_ = b
+				}
+			}
+			if len(boxes) > 0 {
+				originX := boxes[0].box.X - 4
+				originY := boxes[0].box.Y + boxes[0].box.H - (180 - 4)
+				wx, wy := originX+ev.X, originY+ev.Y
+				for i := len(boxes) - 1; i >= 0; i-- {
+					b := boxes[i].box
+					if wx >= b.X && wx <= b.X+b.W && wy >= b.Y && wy <= b.Y+b.H {
+						if boxes[i].name == "All samples" {
+							l.flameZoomPath.Set("")
+						} else {
+							l.flameZoomPath.Set(boxes[i].name)
+						}
+						return
+					}
+				}
+			}
+		})
+		ui.Effect(func() {
+			_ = l.profileSampleIdx.Get()
+			_ = l.flameZoomPath.Get()
+			canvas.Repaint()
+		})
+	})
+}
+
+func (l *labWindow) compactActionButton(label string, icon *ui.SVG, onClick func()) {
+	ui.ButtonBase().Label(label).OnClick(onClick).
+		Style(s.Of(
+			s.Padding(6, 12), s.Radius(6), s.Gap(6),
+			s.Background(colorBannerBtnBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+			s.Hover(s.Background(colorNavHover)),
+		)).
+		Children(func() {
+			ui.Icon(icon).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(colorNavText)))
+			ui.Text(label).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+		})
+}
+
+func (l *labWindow) eventInspectorSection() {
+	ui.Column().Style(s.Of(
+		s.Width(s.Fill), s.Padding(12), s.Radius(10), s.Gap(10),
+		s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorBannerBg),
+	)).Children(func() {
+		co := ui.CollapsibleBase(l.inspectorOpen)
+		co.Trigger.Label("Event details").Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
+			ui.Icon(iconSearch).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+			ui.Text("Event details").Style(s.Of(s.FontSize(12), s.FontWeight(s.Semibold)))
+			ui.Spacer()
+			ui.Icon(func() *ui.SVG {
+				if l.inspectorOpen.Get() {
+					return iconChevronDown
+				}
+				return iconChevronRight
+			}).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(colorNavText)))
+		})
+		co.Panel(func(panel ui.Element) {
+			panel.Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Padding(6, 0, 0, 0)))
+			ui.Dynamic(func() {
+				ev := l.chosenEvent.Get()
+				if ev == nil {
+					return
+				}
+				state := ev.To
+				if state == "" {
+					state = ev.Kind
+				}
+				stateCol := waterfallStateColor(state)
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
+					ui.Box().Style(s.Of(s.Padding(2, 8), s.Radius(999), s.Background(stateCol.Alpha(0.14)))).Children(func() {
+						ui.Text(state).Style(s.Of(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(stateCol)))
+					})
+					title := fmt.Sprintf("G%d", ev.G)
+					if ev.Reason != "" {
+						title += " · " + ev.Reason
+					}
+					ui.Text(title).Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
+					ui.Spacer()
+					ui.Text(formatNS(ev.Time)).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.TextColor(colorNavText)))
+				})
+
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+					l.contextChip("Goroutine", "G", ev.G)
+					l.contextChip("Processor", "P", ev.P)
+					l.contextChip("OS thread", "M", ev.M)
+				})
+
+				if ev.Explanation != "" {
+					ui.Text(ev.Explanation).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				}
+
+				stack := ev.ResourceStack
+				if len(stack) == 0 {
+					stack = ev.Stack
+				}
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
+					ui.Text("Call stack").Style(s.Of(s.FontSize(12), s.FontWeight(s.Semibold)))
+					ui.Spacer()
+					ui.Textf("%d frames", len(stack)).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+				})
+				if len(stack) == 0 {
+					ui.Text("No stack recorded for this event.").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				}
+				for i, f := range stack {
+					ui.Column().Style(s.Of(
+						s.Width(s.Fill), s.Padding(6, 8), s.Radius(6),
+						s.Background(colorMainBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+					)).Children(func() {
+						ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
+							ui.Textf("%d", i+1).Style(s.Of(s.Width(18), s.FontSize(11), s.TextColor(colorNavText)))
+							ui.Text(f.Function).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.SingleLine(true)))
+							ui.Textf("%s:%d", filepath.Base(f.File), f.Line).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+						})
+					})
+				}
+
+				if ev.Detail != "" {
+					rawOpen := ui.NewSignal(false)
+					coRaw := ui.CollapsibleBase(rawOpen)
+					coRaw.Trigger.Label("Raw event evidence").Style(s.Of(s.Padding(2, 0), s.Gap(6), s.Align(s.Center))).Children(func() {
+						ui.Icon(iconChevronRight).Style(s.Of(s.Width(12), s.Height(12), s.TextColor(colorNavText)))
+						ui.Text("Raw event evidence").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					})
+					coRaw.Panel(func(panel ui.Element) {
+						ui.Text(ev.Detail).Style(s.Of(s.FontSize(11), s.Font("monospace"))).Selectable()
+					})
+				}
+			})
+		})
+	})
+}
+
+func (l *labWindow) contextChip(label, prefix string, id int64) {
+	val := "Not recorded"
+	if id >= 0 {
+		val = fmt.Sprintf("%s%d", prefix, id)
+	}
+	ui.Column().Style(s.Of(
+		s.Grow(1), s.Padding(8, 10), s.Radius(8), s.Gap(2),
+		s.Background(colorMainBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+	)).Children(func() {
+		ui.Text(label).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+		ui.Text(val).Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold)))
+	})
+}
+
+func (l *labWindow) selectedSegmentPosition() (int64, int, int) {
+	ev := l.chosenEvent.Get()
+	tr := l.trace.Get()
+	if ev == nil || tr == nil {
+		return 0, -1, 0
+	}
+	for _, g := range tr.Goroutines {
+		if g == nil || g.ID != ev.G {
+			continue
+		}
+		var valid []analysis.Segment
+		for _, seg := range g.Segments {
+			if seg.End > seg.Start && seg.State != "NotExist" && l.eventByID(seg.Event) != nil {
+				valid = append(valid, seg)
+			}
+		}
+		for i, seg := range valid {
+			if seg.Event == ev.ID {
+				return g.ID, i, len(valid)
+			}
+		}
+	}
+	return ev.G, -1, 0
+}
+
+func (l *labWindow) stepSelectedInterval(delta int) {
+	ev := l.chosenEvent.Peek()
+	tr := l.trace.Peek()
+	if ev == nil || tr == nil {
+		return
+	}
+	for _, g := range tr.Goroutines {
+		if g == nil || g.ID != ev.G {
+			continue
+		}
+		var valid []analysis.Segment
+		for _, seg := range g.Segments {
+			if seg.End > seg.Start && seg.State != "NotExist" && l.eventByID(seg.Event) != nil {
+				valid = append(valid, seg)
+			}
+		}
+		for i, seg := range valid {
+			if seg.Event == ev.ID {
+				next := i + delta
+				if next >= 0 && next < len(valid) {
+					if target := l.eventByID(valid[next].Event); target != nil {
+						l.playing.Set(false)
+						l.selectEvent(target)
+					}
+				}
+				return
+			}
+		}
+	}
+}
+
+func (l *labWindow) stepPlayback(delta int) {
+	tr := l.trace.Peek()
+	if tr == nil || len(tr.Events) == 0 {
+		return
+	}
+	curTime := int64(float64(tr.Duration) * l.progress.Peek() / 100.0)
+	sorted := make([]*analysis.Event, len(tr.Events))
+	for i := range tr.Events {
+		sorted[i] = &tr.Events[i]
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Time < sorted[j].Time })
+	var target *analysis.Event
+	if delta < 0 {
+		for _, ev := range sorted {
+			if ev.Time < curTime {
+				target = ev
+			}
+		}
+	} else {
+		for _, ev := range sorted {
+			if ev.Time > curTime {
+				target = ev
+				break
+			}
+		}
+	}
+	if target == nil {
+		return
+	}
+	l.playing.Set(false)
+	l.selectEvent(target)
+	l.progress.Set(min(100, float64(target.Time)/max(float64(tr.Duration), 1)*100))
+}
+
+func (l *labWindow) togglePlayback(c *ui.Context) {
+	if l.playing.Peek() {
+		l.playing.Set(false)
+		return
+	}
+	if l.progress.Peek() >= 100 {
+		l.progress.Set(0)
+	}
+	l.playing.Set(true)
+	if c == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		for range ticker.C {
+			if !l.playing.Peek() {
+				return
+			}
+			done := false
+			c.Post(func() {
+				if !l.playing.Peek() {
+					done = true
+					return
+				}
+				next := l.progress.Peek() + 1.5
+				if next >= 100 {
+					l.progress.Set(100)
+					l.playing.Set(false)
+					done = true
+					return
+				}
+				l.progress.Set(next)
+			})
+			if done {
+				return
+			}
+		}
+	}()
+}
+
+// Secondary views inside "More views": Compiler, Learn/Interview, Compare, Repository, Distributed, Challenges, Tools.
+
+func (l *labWindow) compilerTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+		ui.Text("Inspect compiler output").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+		ui.Text("Use escape analysis to see which values move to the heap and which functions Go can inline, view assembly, or enter a function name to inspect SSA.").
+			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+
+		ui.Row().Style(s.Of(s.Gap(8), s.Wrap(true), s.Align(s.Center))).Children(func() {
+			l.compactActionButton("Escape + inlining", iconBraces, func() {
+				l.runExperiment(ui.Current(), map[string]string{"mode": "escape"})
+			})
+			l.compactActionButton("Assembly", iconBraces, func() {
+				l.runExperiment(ui.Current(), map[string]string{"mode": "asm"})
+			})
+			l.compactActionButton("SSA", iconBraces, func() {
+				l.runExperiment(ui.Current(), map[string]string{"mode": "ssa", "function": l.ssaFn.Peek()})
+			})
+			ui.Text("SSA function").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			ui.TextInput(l.ssaFn).Placeholder("main").Label("SSA function").Style(s.Of(s.Width(140), s.FontSize(12)))
+		})
+
+		ui.Box().Style(s.Of(
+			s.Width(s.Fill), s.MinHeight(140), s.MaxHeight(340), s.Padding(12), s.Radius(8),
+			s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorBannerBg), s.Overflow(s.Scroll),
+		)).Children(func() {
+			ui.Text(func() string {
+				if r := l.report.Get(); r != nil && r.Output != "" {
+					return r.Output
+				}
+				return "Run a compiler tool to inspect its output."
+			}).Style(s.Of(s.Font("monospace"), s.FontSize(11))).Selectable()
+		})
+	})
+}
+
+func (l *labWindow) learnTabView() {
+	ui.Show(func() bool { return l.selectedLab.Get() == "" }, func() {
+		l.emptyStateCard(
+			iconBookOpen,
+			"Try a concurrency pattern",
+			"Choose a concurrency pattern from the sidebar to read its Go code and explanation, run experiments, and inspect the resulting trace.",
+			"Open the first example",
+			func() {
+				if len(l.catalog) > 0 {
+					l.chooseLab(l.catalog[0])
+				}
+			},
+		)
+	}, func() {
+		item, ok := l.currentLab()
+		if !ok {
+			return
+		}
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+			ui.Box().Style(s.Of(s.Padding(2, 8), s.Radius(999), s.Background(colorBannerBg))).Children(func() {
+				ui.Text(item.Category).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+			})
+			ui.Text(func() string {
+				if l.activeView.Get() == viewInterview && item.Question != "" {
+					return item.Question
+				}
+				return item.Title
+			}).Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+			ui.Text(item.Description).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+			if item.Diagram != "" {
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(10), s.Background(colorBannerBg), s.Align(s.Center))).Children(func() {
+					ui.Icon(iconGitBranch).Style(s.Of(s.Width(16), s.Height(16), s.TextColor(colorBrandBlue)))
+					ui.Text(item.Diagram).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace")))
+				})
+			}
+			if len(item.Experiments) > 0 {
+				ui.Text("Try an experiment").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
+				for i, ex := range item.Experiments {
+					ui.Textf("%d. %s", i+1, ex).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+				}
+			}
+			if item.Exercise != "" {
+				ui.Text("Explain what you observed").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
+				ui.Text(item.Exercise).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+			}
+			l.compactActionButton("Reveal explanation", iconChevronDown, func() {
+				l.showAnswer.Set(!l.showAnswer.Peek())
+			})
+			ui.Show(l.showAnswer, func() {
+				ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(12), s.Radius(8), s.Background(colorBannerBg))).Children(func() {
+					ui.Text(item.Answer).Style(s.Of(s.FontSize(13)))
+				})
+			})
+			l.compactActionButton("Load the broken variant", iconArrowUpRight, func() {
+				l.switchVariant("broken")
+			})
+		})
+	})
+}
+
+func (l *labWindow) compareTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+		ui.Text("Compare experiment results").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+		ui.Text("Run an experiment twice or import a second report to compare durations and goroutine counts.").
+			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+
+		ui.Dynamic(func() {
+			prev, cur := l.previousReport.Get(), l.report.Get()
+			if prev == nil || cur == nil {
+				l.noticeBanner("Run at least two experiments or import a second report.", false)
+				return
+			}
+			rows := [][3]string{
+				{"Wall time", fmt.Sprintf("%.1f ms", prev.DurationMS), fmt.Sprintf("%.1f ms", cur.DurationMS)},
+				{"Trace duration", formatNS(traceDuration(prev.Trace)), formatNS(traceDuration(cur.Trace))},
+				{"Goroutines", fmt.Sprintf("%d", traceGoroutines(prev.Trace)), fmt.Sprintf("%d", traceGoroutines(cur.Trace))},
+				{"Waiting sum", formatNS(waitingTimeNS(prev.Trace)), formatNS(waitingTimeNS(cur.Trace))},
+			}
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Radius(8), s.BorderWidth(1), s.BorderColor(colorCardBorder))).Children(func() {
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Background(colorBannerBg))).Children(func() {
+					ui.Text("Measurement").Style(s.Of(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium)))
+					ui.Text("Previous").Style(s.Of(s.Width(100), s.FontSize(12), s.FontWeight(s.Medium)))
+					ui.Text("Current").Style(s.Of(s.Width(100), s.FontSize(12), s.FontWeight(s.Medium)))
+				})
+				for _, r := range rows {
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.BorderWidth(1, 0, 0, 0), s.BorderColor(colorCardBorder))).Children(func() {
+						ui.Text(r[0]).Style(s.Of(s.Grow(1), s.FontSize(12)))
+						ui.Text(r[1]).Style(s.Of(s.Width(100), s.FontSize(12), s.TextColor(colorNavText)))
+						ui.Text(r[2]).Style(s.Of(s.Width(100), s.FontSize(12)))
+					})
+				}
+			})
+		})
+
+		ui.Row().Style(s.Of(s.Gap(8), s.Wrap(true))).Children(func() {
+			for _, p := range []int{1, 2, 4, 8} {
+				procs := p
+				l.compactActionButton(fmt.Sprintf("Run with P=%d", procs), iconPlay, func() {
+					l.procsLabel.Set(strconv.Itoa(procs))
+					l.runExperiment(ui.Current(), map[string]string{"gomaxprocs": strconv.Itoa(procs)})
+				})
+			}
+		})
+	})
+}
+
+func traceDuration(t *analysis.Trace) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.Duration
+}
+
+func traceGoroutines(t *analysis.Trace) int {
+	if t == nil {
+		return 0
+	}
+	return len(t.Goroutines)
+}
+
+func (l *labWindow) repositoryTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+		ui.Text("Run a local Go project").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+		ui.Text("Enter your repository path and main package entry to trace or profile local Go code directly on your machine.").
+			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
+			ui.TextInput(l.repoDir).Placeholder("D:\\path\\to\\repo").Label("Repository directory").Style(s.Of(s.Grow(1)))
+			ui.Button("Browse…").OnClick(func() { l.browseRepository(ui.Current()) })
+		})
+		ui.TextInput(l.repoEntry).Placeholder(".").Label("Package entry").Style(s.Of(s.Width(220)))
+		ui.TextInput(l.repoCommand).Placeholder(`["go","test","."]`).Label("Command JSON").Style(s.Of(s.Width(s.Fill)))
+		l.compactActionButton("Run repository experiment", iconPlay, func() {
+			l.runRepositoryExperiment(ui.Current())
+		})
+	})
+}
+
+func (l *labWindow) distributedTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+		ui.Text("Compare traces across processes").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+		ui.Text("Import one trace or report per process to correlate runtime/trace.Log request annotations.").
+			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+		l.compactActionButton("Add process capture", iconPlus, func() { l.importDistributed(ui.Current()) })
+		ui.Dynamic(func() {
+			procs := l.distributed.Get()
+			for _, proc := range procs {
+				item := proc
+				evCount := 0
+				if item.report.Trace != nil {
+					evCount = len(item.report.Trace.Events)
+				}
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Radius(8), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Align(s.Center))).Children(func() {
+					ui.Icon(iconFileCode2).Style(s.Of(s.Width(16), s.Height(16)))
+					ui.Text(item.name).Style(s.Of(s.Grow(1), s.FontSize(13)))
+					ui.Textf("%d events", evCount).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					ui.Button("Open").OnClick(func() {
+						_ = l.load(item.name, item.report)
+						l.activeView.Set(viewTimeline)
+					})
+				})
+			}
+		})
+	})
+}
+
+func (l *labWindow) challengesTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+		ui.Text("Challenges").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+		ui.Text("Practice distributed systems and Go fundamentals locally, then inspect captured traces in the workspace.").
+			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+		l.compactActionButton("Open Repository runner", iconFileCode2, func() {
+			l.activeView.Set(viewRepository)
+		})
+	})
+}
+
+func (l *labWindow) toolsTabView() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+		ui.Text("Go engineering tools").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
+		ui.Text("Choose a Go tool, read its description, then run it against the editor or a local repository.").
+			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Wrap(true), s.Gap(6))).Children(func() {
+			for _, m := range allToolModes {
+				modeName := m
+				ui.ButtonBase().Label(modeName).OnClick(func() { l.setMode(modeName) }).
+					Style(s.Of(
+						s.Padding(5, 10), s.Radius(6), s.Gap(5),
+						s.Dynamic(func() s.Attr {
+							if l.mode.Get() == modeName {
+								return s.Of(s.Background(colorBrandBlue), s.TextColor(s.Hex("#ffffff")))
+							}
+							return s.Of(s.Background(colorBannerBtnBg), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)))
+						}),
+					)).
+					Children(func() {
+						ui.Text(modeName).Style(s.Of(s.FontSize(12)))
+					})
+			}
+		})
+
+		ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Background(colorBannerBg))).Children(func() {
+			ui.Text(func() string {
+				if desc, ok := toolHelpText[l.mode.Get()]; ok {
+					return desc
+				}
+				return ""
+			}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+		})
+
+		ui.PrimaryButton(func() string { return "Run " + l.mode.Get() }).Disabled(l.busy).
+			OnClick(func() { l.runExperiment(ui.Current(), nil) })
+	})
+}
