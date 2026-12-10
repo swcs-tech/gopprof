@@ -475,3 +475,89 @@ func TestLabWindowCompilerCompareAndDistributed(t *testing.T) {
 		t.Errorf("effects that read no signal: %v", e)
 	}
 }
+
+func TestLabWindowLearnAndInterview(t *testing.T) {
+	l := newLabWindow()
+	tt := ui.NewTester(l.view, 1360, 840)
+
+	if err := tt.Click("Scratch experiment"); err != nil {
+		t.Fatal(err)
+	}
+	l.activeView.Set(viewLearn)
+	if !tt.HasText("Try a concurrency pattern") || !tt.HasText("Open the first example") {
+		t.Fatalf("expected Learn empty state: %q", tt.Texts())
+	}
+	tt.Frame()
+	if r, ok := tt.Find("Open the first example"); ok {
+		tt.Scroll(ui.Point{X: r.X + 20, Y: 350}, 0, 400)
+	}
+	if err := tt.Click("Open the first example"); err != nil {
+		t.Fatal(err)
+	}
+	if l.selectedLab.Peek() == "" {
+		t.Fatal("expected Open the first example to select catalog[0]")
+	}
+
+	// Pick a pattern that has diagram, prerequisites, productionNote, question, and references.
+	var targetIdx = -1
+	for i, item := range l.catalog {
+		if item.ProductionNote != "" && item.Question != "" && len(item.Prerequisites) > 0 && len(item.References) > 0 {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		t.Fatal("expected at least one catalog item with full Learn/Interview metadata")
+	}
+	item := l.catalog[targetIdx]
+	l.chooseLab(item)
+	l.switchVariant("production")
+	l.activeView.Set(viewInterview)
+
+	for _, want := range []string{
+		item.Category,
+		item.Question,
+		item.ProductionNote,
+		"Conceptual structure, not a runtime observation",
+		"Prerequisites",
+		"Primary references",
+		"Reveal explanation",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Interview view: %q", want, tt.Texts())
+		}
+	}
+
+	tt.Frame()
+	if r, ok := tt.Find("Reveal explanation"); ok {
+		tt.Scroll(ui.Point{X: r.X + 20, Y: 350}, 0, 500)
+	}
+	if err := tt.Click("Reveal explanation"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Hide explanation") || !tt.HasText(item.Answer) {
+		t.Fatalf("expected revealed explanation: %q", tt.Texts())
+	}
+
+	prereq, ok := l.findLab(item.Prerequisites[0])
+	if !ok {
+		t.Fatalf("expected prerequisite lab %q", item.Prerequisites[0])
+	}
+	tt.Frame()
+	if r, ok := tt.Find(prereq.Title); ok {
+		tt.Scroll(ui.Point{X: r.X + 20, Y: 350}, 0, 500)
+	}
+	if err := tt.Click(prereq.Title); err != nil {
+		t.Fatal(err)
+	}
+	if l.selectedLab.Peek() != prereq.ID {
+		t.Fatalf("expected prerequisite click to load %q, got %q", prereq.ID, l.selectedLab.Peek())
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once outside a binding at %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("effects that read no signal: %v", e)
+	}
+}

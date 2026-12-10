@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -1628,7 +1629,7 @@ func (l *labWindow) learnTabView() {
 		l.emptyStateCard(
 			iconBookOpen,
 			"Try a concurrency pattern",
-			"Choose a concurrency pattern from the sidebar to read its Go code and explanation, run experiments, and inspect the resulting trace.",
+			"Choose a concurrency pattern to read its Go code and explanation. Run the suggested experiments, change the example, and compare the trace. Use the questions to explain what happened and check your understanding.",
 			"Open the first example",
 			func() {
 				if len(l.catalog) > 0 {
@@ -1637,50 +1638,161 @@ func (l *labWindow) learnTabView() {
 			},
 		)
 	}, func() {
-		item, ok := l.currentLab()
-		if !ok {
-			return
-		}
-		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
-			ui.Box().Style(s.Of(s.Padding(2, 8), s.Radius(999), s.Background(colorBannerBg))).Children(func() {
-				ui.Text(item.Category).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
-			})
-			ui.Text(func() string {
-				if l.activeView.Get() == viewInterview && item.Question != "" {
-					return item.Question
-				}
-				return item.Title
-			}).Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-			ui.Text(item.Description).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
-			if item.Diagram != "" {
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(10), s.Background(colorBannerBg), s.Align(s.Center))).Children(func() {
-					ui.Icon(iconGitBranch).Style(s.Of(s.Width(16), s.Height(16), s.TextColor(colorBrandBlue)))
-					ui.Text(item.Diagram).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace")))
+		ui.Dynamic(func() {
+			item, ok := l.currentLab()
+			if !ok {
+				return
+			}
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
+				ui.Column().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
+					ui.Box().Style(s.Of(s.Padding(2, 10), s.Radius(999), s.Background(colorBannerBg))).Children(func() {
+						ui.Text(item.Category).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+					})
+					ui.Text(func() string {
+						if l.activeView.Get() == viewInterview && item.Question != "" {
+							return item.Question
+						}
+						return item.Title
+					}).Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium), s.TextAlign(s.Center), s.MaxWidth(640)))
+					ui.Text(item.Description).
+						Style(s.Of(s.FontSize(14), s.TextColor(colorNavText), s.TextAlign(s.Center), s.MaxWidth(640)))
 				})
-			}
-			if len(item.Experiments) > 0 {
-				ui.Text("Try an experiment").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
-				for i, ex := range item.Experiments {
-					ui.Textf("%d. %s", i+1, ex).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+
+				if item.Diagram != "" {
+					ui.Row().Style(s.Of(
+						s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(10),
+						s.Background(colorBannerBg), s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Align(s.Center),
+					)).Children(func() {
+						ui.Icon(iconGitBranch).Style(s.Of(s.Width(18), s.Height(18), s.TextColor(colorBrandBlue), s.NoShrink(true)))
+						ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
+							ui.Text(item.Diagram).Style(s.Of(s.FontSize(12), s.Font("monospace")))
+							ui.Text("Conceptual structure, not a runtime observation").
+								Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+						})
+					})
 				}
-			}
-			if item.Exercise != "" {
-				ui.Text("Explain what you observed").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
-				ui.Text(item.Exercise).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
-			}
-			l.compactActionButton("Reveal explanation", iconChevronDown, func() {
-				l.showAnswer.Set(!l.showAnswer.Peek())
-			})
-			ui.Show(l.showAnswer, func() {
-				ui.Box().Style(s.Of(s.Width(s.Fill), s.Padding(12), s.Radius(8), s.Background(colorBannerBg))).Children(func() {
-					ui.Text(item.Answer).Style(s.Of(s.FontSize(13)))
+
+				ui.Show(func() bool {
+					return l.variant.Get() == "production" && item.ProductionNote != ""
+				}, func() {
+					ui.Box().Style(s.Of(
+						s.Width(s.Fill), s.Padding(10, 12), s.Radius(8),
+						s.Background(colorBannerBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+					)).Children(func() {
+						ui.Text(item.ProductionNote).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+					})
 				})
-			})
-			l.compactActionButton("Load the broken variant", iconArrowUpRight, func() {
-				l.switchVariant("broken")
+
+				if len(item.Experiments) > 0 {
+					ui.Text("Try an experiment").Style(s.Of(s.FontSize(15), s.FontWeight(s.Semibold)))
+					for i, ex := range item.Experiments {
+						ui.Textf("%d. %s", i+1, ex).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+					}
+				}
+
+				if item.Exercise != "" {
+					ui.Text("Explain what you observed").Style(s.Of(s.FontSize(15), s.FontWeight(s.Semibold)))
+					ui.Text(item.Exercise).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
+				}
+
+				ui.TextArea(l.prediction).
+					Placeholder("Your reasoning, evidence, and remaining uncertainty…").
+					Lines(3, 6).
+					Label("Interview answer").
+					Style(s.Of(s.Width(s.Fill), s.FontSize(14)))
+
+				ui.ButtonBase().Label(func() string {
+					if l.showAnswer.Get() {
+						return "Hide explanation"
+					}
+					return "Reveal explanation"
+				}).OnClick(func() {
+					l.showAnswer.Set(!l.showAnswer.Peek())
+				}).Style(s.Of(
+					s.Padding(7, 12), s.Radius(6), s.Gap(6),
+					s.Background(colorBannerBtnBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+					s.Hover(s.Background(colorNavHover)),
+				)).Children(func() {
+					ui.Text(func() string {
+						if l.showAnswer.Get() {
+							return "Hide explanation"
+						}
+						return "Reveal explanation"
+					}).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+					ui.Icon(iconChevronDown).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(colorNavText)))
+				})
+
+				ui.Show(l.showAnswer, func() {
+					ui.Box().Style(s.Of(
+						s.Width(s.Fill), s.Padding(12), s.Radius(8),
+						s.Background(colorBannerBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+					)).Children(func() {
+						ui.Text(item.Answer).Style(s.Of(s.FontSize(13)))
+					})
+				})
+
+				ui.Text("Break this pattern").Style(s.Of(s.Padding(4, 0, 0, 0), s.FontSize(15), s.FontWeight(s.Semibold)))
+				l.compactActionButton("Load the broken variant", iconArrowUpRight, func() {
+					l.switchVariant("broken")
+				})
+
+				ui.Text("Prerequisites").Style(s.Of(s.Padding(4, 0, 0, 0), s.FontSize(15), s.FontWeight(s.Semibold)))
+				if len(item.Prerequisites) > 0 {
+					ui.Row().Style(s.Of(s.Width(s.Fill), s.Wrap(true), s.Gap(8))).Children(func() {
+						for _, prereqID := range item.Prerequisites {
+							pid := prereqID
+							title := pid
+							prereqLab, found := l.findLab(pid)
+							if found {
+								title = prereqLab.Title
+							}
+							ui.ButtonBase().Label(title).OnClick(func() {
+								if found {
+									l.chooseLab(prereqLab)
+								}
+							}).Style(s.Of(
+								s.MinHeight(38), s.Padding(6, 12), s.Radius(8), s.Gap(8), s.Align(s.Center),
+								s.Background(colorBannerBtnBg), s.BorderWidth(1), s.BorderColor(colorCardBorder),
+								s.Hover(s.Background(colorNavHover)),
+							)).Children(func() {
+								ui.Icon(iconBookOpen).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(colorBrandBlue)))
+								ui.Text(title).Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
+							})
+						}
+					})
+				}
+
+				ui.Text("Primary references").Style(s.Of(s.Padding(4, 0, 0, 0), s.FontSize(15), s.FontWeight(s.Semibold)))
+				if len(item.References) > 0 {
+					ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Align(s.Start))).Children(func() {
+						for _, rawURL := range item.References {
+							refURL := rawURL
+							label := formatReferenceLabel(refURL)
+							ui.ButtonBase().Label(label).OnClick(func() {
+								if c := ui.Current(); c != nil {
+									c.OpenURL(refURL)
+								}
+							}).Style(s.Of(
+								s.Padding(6, 10), s.Radius(6), s.Gap(6), s.Align(s.Center),
+								s.Background(colorBannerBg), s.Hover(s.Background(colorNavHover)),
+							)).Children(func() {
+								ui.Text(label).Style(s.Of(s.FontSize(12), s.TextColor(colorBrandBlue)))
+								ui.Icon(iconArrowUpRight).Style(s.Of(s.Width(12), s.Height(12), s.TextColor(colorBrandBlue)))
+							})
+						}
+					})
+				}
 			})
 		})
 	})
+}
+
+func formatReferenceLabel(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	return u.Hostname() + u.Path
 }
 
 func (l *labWindow) compareTabView() {
