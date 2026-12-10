@@ -662,3 +662,96 @@ func TestLabWindowResponsiveInspectorAndMemoryGC(t *testing.T) {
 		t.Errorf("effects that read no signal: %v", e)
 	}
 }
+
+func TestLabWindowProfilesFlamegraphAndStacks(t *testing.T) {
+	l := newLabWindow()
+	tt := ui.NewTester(l.view, 1360, 840)
+
+	prof := &analysis.Profile{
+		Types: []string{"goroutine"},
+		Units: []string{"count"},
+		Total: []int64{5},
+		Functions: []*analysis.Function{
+			{Name: "runtime.gopark", Flat: []int64{3}, Cumulative: []int64{3}},
+			{Name: "net/http.(*Server).Serve", Flat: []int64{0}, Cumulative: []int64{3}},
+			{Name: "main.serveLoop", Flat: []int64{2}, Cumulative: []int64{5}},
+		},
+		Samples: []analysis.Sample{
+			{Stack: []string{"runtime.gopark", "net/http.(*Server).Serve", "main.serveLoop"}, Values: []int64{3}},
+			{Stack: []string{"main.serveLoop"}, Values: []int64{2}},
+		},
+	}
+	if err := l.load("goroutine.pprof", &experiment.Report{
+		Schema:   1,
+		Mode:     "profile",
+		Profiles: map[string]*analysis.Profile{"goroutine": prof},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"Inspect function samples",
+		"Sampled flamegraph",
+		"goroutine · 5 count",
+		"Colour shows the package:",
+		"runtime",
+		"Frame details",
+		"Select a function to inspect its samples",
+		"Sampled call stacks",
+		"3 count · runtime.gopark",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Profiles view: %q", want, tt.Texts())
+		}
+	}
+
+	// Clicking a function row selects it in Frame details without zooming.
+	tt.Frame()
+	if r, ok := tt.Find("net/http.(*Server).Serve"); ok {
+		tt.Scroll(ui.Point{X: r.X + 20, Y: 350}, 0, 500)
+	}
+	if err := tt.Click("net/http.(*Server).Serve"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Selected frame",
+		"Including callees",
+		"3 count · 60.0%",
+		"Zoom to this frame",
+		"Called from",
+		"Calls",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in selected Frame details: %q", want, tt.Texts())
+		}
+	}
+
+	// Zooming into the frame shows Reset zoom.
+	tt.Frame()
+	if r, ok := tt.Find("Zoom to this frame"); ok {
+		if r.Y > 560 {
+			tt.Scroll(ui.Point{X: 1000, Y: 350}, 0, r.Y-450)
+		} else if r.Y < 200 {
+			tt.Scroll(ui.Point{X: 1000, Y: 350}, 0, r.Y-240)
+		}
+	}
+	if err := tt.Click("Zoom to this frame"); err != nil {
+		t.Fatal(err)
+	}
+	if l.flameZoomPath.Peek() != "net/http.(*Server).Serve" || !tt.HasText("Reset zoom") {
+		t.Fatalf("expected flamegraph zoom to net/http.(*Server).Serve: %q", tt.Texts())
+	}
+
+	// Searching updates sample percentage summary.
+	l.profileSearch.Set("gopark")
+	if !tt.HasText(`Frames matching "gopark" appear in 60.0% of samples.`) {
+		t.Fatalf("expected filter match summary: %q", tt.Texts())
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once outside a binding at %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("effects that read no signal: %v", e)
+	}
+}

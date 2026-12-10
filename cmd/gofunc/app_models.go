@@ -202,21 +202,32 @@ func goroutineLaneColor(id int64) s.Color {
 	return hslColor(hue, 0.55, 0.42)
 }
 
-func packageColor(name string, lightness float64) s.Color {
+func packageOf(name string) string {
 	slash := strings.LastIndex(name, "/")
-	pkg := name
+	rest := name
 	if slash >= 0 {
-		if dot := strings.Index(name[slash+1:], "."); dot >= 0 {
-			pkg = name[:slash+1+dot]
-		}
-	} else if dot := strings.Index(name, "."); dot >= 0 {
-		pkg = name[:dot]
+		rest = name[slash+1:]
 	}
+	if dot := strings.Index(rest, "."); dot >= 0 {
+		if slash >= 0 {
+			return name[:slash+1+dot]
+		}
+		return rest[:dot]
+	}
+	return name
+}
+
+func packageColor(name string, lightness float64) s.Color {
+	pkg := packageOf(name)
 	var hash uint32
 	for _, r := range pkg {
 		hash = hash*31 + uint32(r)
 	}
 	return hslColor(float64(hash%360), 0.70, lightness/100.0)
+}
+
+func packageTileColor(name string) s.Color {
+	return s.LightDark(packageColor(name, 74), packageColor(name, 30))
 }
 
 func hslColor(h, sat, l float64) s.Color {
@@ -388,6 +399,223 @@ func buildProfileTree(p *analysis.Profile, sampleIndex int) *flameNode {
 		}
 	}
 	return root
+}
+
+type namedWeight struct {
+	name  string
+	value int64
+}
+
+type flameBlock struct {
+	node  *flameNode
+	depth int
+	xFrac float32
+	wFrac float32
+}
+
+func formatProfileWeight(val int64, unit string) string {
+	switch unit {
+	case "nanoseconds":
+		switch {
+		case val >= 1_000_000_000:
+			return fmt.Sprintf("%.2f s", float64(val)/1e9)
+		case val >= 1_000_000:
+			return fmt.Sprintf("%.2f ms", float64(val)/1e6)
+		case val >= 1_000:
+			return fmt.Sprintf("%.2f µs", float64(val)/1e3)
+		default:
+			return fmt.Sprintf("%d ns", val)
+		}
+	case "bytes":
+		switch {
+		case val >= 1048576:
+			return fmt.Sprintf("%.2f MiB", float64(val)/1048576)
+		case val >= 1024:
+			return fmt.Sprintf("%.2f KiB", float64(val)/1024)
+		default:
+			return fmt.Sprintf("%d B", val)
+		}
+	default:
+		if unit == "" {
+			return fmt.Sprintf("%d", val)
+		}
+		return fmt.Sprintf("%d %s", val, unit)
+	}
+}
+
+func flameNodeSelf(n *flameNode) int64 {
+	if n == nil {
+		return 0
+	}
+	var childSum int64
+	for _, c := range n.children {
+		childSum += c.value
+	}
+	return max(0, n.value-childSum)
+}
+
+func findFlameNode(n *flameNode, name string) *flameNode {
+	if n == nil {
+		return nil
+	}
+	if n.name == name {
+		return n
+	}
+	for _, c := range n.children {
+		if got := findFlameNode(c, name); got != nil {
+			return got
+		}
+	}
+	return nil
+}
+
+func pathToFlameNode(node, target *flameNode) []*flameNode {
+	if node == nil || target == nil {
+		return nil
+	}
+	if node == target {
+		return []*flameNode{node}
+	}
+	for _, c := range node.children {
+		if p := pathToFlameNode(c, target); len(p) > 0 {
+			return append([]*flameNode{node}, p...)
+		}
+	}
+	return nil
+}
+
+func flameNeighbours(root *flameNode, targetName string) (callers, callees []namedWeight) {
+	if root == nil || targetName == "" {
+		return nil, nil
+	}
+	callerMap := map[string]int64{}
+	calleeMap := map[string]int64{}
+	var walk func(n, parent *flameNode)
+	walk = func(n, parent *flameNode) {
+		if n.name == targetName {
+			if parent != nil {
+				callerMap[parent.name] += n.value
+			}
+			for _, c := range n.children {
+				calleeMap[c.name] += c.value
+			}
+		}
+		for _, c := range n.children {
+			walk(c, n)
+		}
+	}
+	walk(root, nil)
+	for k, v := range callerMap {
+		callers = append(callers, namedWeight{name: k, value: v})
+	}
+	for k, v := range calleeMap {
+		callees = append(callees, namedWeight{name: k, value: v})
+	}
+	sort.Slice(callers, func(i, j int) bool {
+		if callers[i].value != callers[j].value {
+			return callers[i].value > callers[j].value
+		}
+		return callers[i].name < callers[j].name
+	})
+	sort.Slice(callees, func(i, j int) bool {
+		if callees[i].value != callees[j].value {
+			return callees[i].value > callees[j].value
+		}
+		return callees[i].name < callees[j].name
+	})
+	return callers, callees
+}
+
+func topProfilePackages(p *analysis.Profile, idx int) []namedWeight {
+	if p == nil {
+		return nil
+	}
+	byPkg := map[string]int64{}
+	for _, f := range p.Functions {
+		flat := int64(0)
+		if idx >= 0 && idx < len(f.Flat) {
+			flat = f.Flat[idx]
+		}
+		if flat > 0 {
+			byPkg[packageOf(f.Name)] += flat
+		}
+	}
+	out := make([]namedWeight, 0, len(byPkg))
+	for k, v := range byPkg {
+		out = append(out, namedWeight{name: k, value: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].value != out[j].value {
+			return out[i].value > out[j].value
+		}
+		return out[i].name < out[j].name
+	})
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+func flameMatchWeight(p *analysis.Profile, idx int, query string) int64 {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if p == nil || q == "" {
+		return 0
+	}
+	var sum int64
+	for _, s := range p.Samples {
+		if idx < 0 || idx >= len(s.Values) || s.Values[idx] <= 0 {
+			continue
+		}
+		for _, fn := range s.Stack {
+			if strings.Contains(strings.ToLower(fn), q) {
+				sum += s.Values[idx]
+				break
+			}
+		}
+	}
+	return sum
+}
+
+func layoutFlameBlocks(root *flameNode, zoomName string) ([]flameBlock, int) {
+	if root == nil || root.value <= 0 {
+		return nil, 0
+	}
+	var zoomPath []*flameNode
+	if zoomName != "" {
+		if target := findFlameNode(root, zoomName); target != nil {
+			zoomPath = pathToFlameNode(root, target)
+		}
+	}
+	if len(zoomPath) == 0 {
+		zoomPath = []*flameNode{root}
+	}
+
+	var blocks []flameBlock
+	maxDepth := 0
+	for depth, ancestor := range zoomPath[:len(zoomPath)-1] {
+		blocks = append(blocks, flameBlock{node: ancestor, depth: depth, xFrac: 0, wFrac: 1})
+		if depth > maxDepth {
+			maxDepth = depth
+		}
+	}
+
+	var walk func(n *flameNode, x, w float32, depth int)
+	walk = func(n *flameNode, x, w float32, depth int) {
+		blocks = append(blocks, flameBlock{node: n, depth: depth, xFrac: x, wFrac: w})
+		if depth > maxDepth {
+			maxDepth = depth
+		}
+		children := append([]*flameNode(nil), n.children...)
+		sort.Slice(children, func(i, j int) bool { return children[i].name < children[j].name })
+		offset := x
+		for _, ch := range children {
+			cw := w * (float32(ch.value) / float32(max(n.value, 1)))
+			walk(ch, offset, cw, depth+1)
+			offset += cw
+		}
+	}
+	walk(zoomPath[len(zoomPath)-1], 0, 1, len(zoomPath)-1)
+	return blocks, maxDepth
 }
 
 func parseCommandArgs(raw string) ([]string, error) {

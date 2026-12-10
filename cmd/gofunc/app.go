@@ -121,6 +121,7 @@ type labWindow struct {
 	profileSampleIdx   *ui.Signal[int]
 	profileSearch      *ui.Signal[string]
 	flameZoomPath      *ui.Signal[string]
+	flameSelected      *ui.Signal[string]
 
 	ssaFn       *ui.Signal[string]
 	repoDir     *ui.Signal[string]
@@ -264,6 +265,7 @@ func newLabWindow() *labWindow {
 		profileSampleIdx:   ui.NewSignal(0),
 		profileSearch:      ui.NewSignal(""),
 		flameZoomPath:      ui.NewSignal(""),
+		flameSelected:      ui.NewSignal(""),
 
 		ssaFn:       ui.NewSignal("main"),
 		repoDir:     ui.NewSignal(""),
@@ -477,6 +479,7 @@ func (l *labWindow) applyReport(r *experiment.Report) {
 	l.profileSampleLabel.Set(firstSample)
 	l.profileSampleIdx.Set(0)
 	l.flameZoomPath.Set("")
+	l.flameSelected.Set("")
 	l.notice.Set("")
 	if r.Source != "" {
 		l.setSource(r.Source)

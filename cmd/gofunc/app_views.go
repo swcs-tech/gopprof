@@ -1327,13 +1327,14 @@ func (l *labWindow) profilesTabView() {
 
 		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
 			ui.Text("Inspect function samples").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-			ui.Text("Choose a profile and sample type, then filter by function name. Flat values describe samples attributed to the function itself; cumulative values include callees.").
+			ui.Text("Choose a profile and sample type, then filter by function name. Flat values describe samples attributed to the function itself. Cumulative values include functions it calls. Cumulative rows overlap, so adding them together would count some samples more than once.").
 				Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
 
 			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center))).Children(func() {
 				l.compactSelect(l.profileKey, "Profile", keys, func(_ string) {
 					l.profileSampleIdx.Set(0)
 					l.flameZoomPath.Set("")
+					l.flameSelected.Set("")
 				})
 				if len(sampleOpts) > 0 {
 					l.compactSelect(l.profileSampleLabel, "Sample type", sampleOpts, func(chosen string) {
@@ -1353,10 +1354,10 @@ func (l *labWindow) profilesTabView() {
 				l.noticeBanner("No samples were recorded. Short programs may finish before a CPU sample is taken.", false)
 			}
 
-			// Interactive Flamegraph
+			// Interactive Sampled Flamegraph + Package Legend + Frame details
 			l.flamegraphView(prof)
 
-			// Function samples table
+			// Function samples table (clickable to inspect in Frame details)
 			ui.Dynamic(func() {
 				idx := l.profileSampleIdx.Get()
 				if idx < 0 || idx >= len(prof.Types) {
@@ -1383,21 +1384,81 @@ func (l *labWindow) profilesTabView() {
 						ui.Text("Cumulative").Style(s.Of(s.Width(96), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colorNavText), s.TextAlign(s.End)))
 					})
 					for _, fn := range rows[:min(50, len(rows))] {
-						flat := sampleAt(fn.Flat, idx)
-						cum := sampleAt(fn.Cumulative, idx)
+						fnItem := fn
+						flat := sampleAt(fnItem.Flat, idx)
+						cum := sampleAt(fnItem.Cumulative, idx)
 						pct := min(100, max(0, float32(float64(cum)/float64(total)*100)))
-						ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder))).Children(func() {
-							ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
-								ui.Text(fn.Name).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.SingleLine(true)))
-								ui.Textf("%d", flat).Style(s.Of(s.Width(80), s.FontSize(12), s.TextAlign(s.End)))
-								ui.Textf("%d", cum).Style(s.Of(s.Width(96), s.FontSize(12), s.TextAlign(s.End)))
+						ui.ButtonBase().Label(fnItem.Name).OnClick(func() {
+							l.flameSelected.Set(fnItem.Name)
+						}).Style(s.Of(
+							s.Width(s.Fill), s.Padding(8, 12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorCardBorder),
+							s.Hover(s.Background(colorNavHover)),
+						)).Children(func() {
+							ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4))).Children(func() {
+								ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
+									ui.Text(fnItem.Name).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.SingleLine(true)))
+									ui.Textf("%d", flat).Style(s.Of(s.Width(80), s.FontSize(12), s.TextAlign(s.End)))
+									ui.Textf("%d", cum).Style(s.Of(s.Width(96), s.FontSize(12), s.TextAlign(s.End)))
+								})
+								if pct > 0 {
+									ui.Box().Style(s.Of(s.Width(s.Percent(pct)), s.Height(3), s.Radius(2), s.Background(packageColor(fnItem.Name, 58))))
+								}
 							})
-							if pct > 0 {
-								ui.Box().Style(s.Of(s.Width(s.Percent(pct)), s.Height(3), s.Radius(2), s.Background(packageColor(fn.Name, 58))))
+						})
+					}
+				})
+			})
+
+			// Sampled call stacks section matching web ProfileView
+			ui.Dynamic(func() {
+				idx := l.profileSampleIdx.Get()
+				if idx < 0 || idx >= len(prof.Types) {
+					idx = 0
+				}
+				unit := ""
+				if idx < len(prof.Units) {
+					unit = prof.Units[idx]
+				}
+				ui.Text("Sampled call stacks").Style(s.Of(s.Padding(6, 0, 0, 0), s.FontSize(14), s.FontWeight(s.Semibold)))
+				limit := min(100, len(prof.Samples))
+				if limit == 0 {
+					ui.Text("No sampled call stacks in this profile.").Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					return
+				}
+				ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(4))).Children(func() {
+					for i := 0; i < limit; i++ {
+						smp := prof.Samples[i]
+						topFn := "unresolved"
+						if len(smp.Stack) > 0 && smp.Stack[0] != "" {
+							topFn = smp.Stack[0]
+						}
+						summary := fmt.Sprintf("%d %s · %s", sampleAt(smp.Values, idx), unit, topFn)
+						open := ui.NewSignal(false)
+						co := ui.CollapsibleBase(open)
+						co.Trigger.Label(summary).Style(s.Of(
+							s.Width(s.Fill), s.Padding(6, 10), s.Radius(6), s.Gap(8), s.Align(s.Center),
+							s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Hover(s.Background(colorNavHover)),
+						)).Children(func() {
+							ui.Icon(func() *ui.SVG {
+								if open.Get() {
+									return iconChevronDown
+								}
+								return iconChevronRight
+							}).Style(s.Of(s.Width(13), s.Height(13), s.TextColor(colorNavText)))
+							ui.Text(summary).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.SingleLine(true)))
+						})
+						co.Panel(func(panel ui.Element) {
+							panel.Style(s.Of(s.Width(s.Fill), s.Padding(6, 12, 8, 20), s.Gap(3)))
+							for j, frame := range smp.Stack {
+								ui.Text(frame).Style(s.Of(s.Padding(0, 0, 0, float32(j*8)), s.FontSize(11), s.Font("monospace"), s.TextColor(colorNavText))).Selectable()
 							}
 						})
 					}
 				})
+				if len(prof.Samples) > 100 {
+					ui.Textf("Showing 100 of %d stacks. All samples remain in the exported artifact.", len(prof.Samples)).
+						Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+				}
 			})
 		})
 	})
@@ -1412,130 +1473,294 @@ func sampleAt(vals []int64, idx int) int64 {
 
 type flameRect struct {
 	box  ui.Rect
-	name string
-	val  int64
+	node *flameNode
 }
 
 func (l *labWindow) flamegraphView(prof *analysis.Profile) {
-	type placed struct {
-		node  *flameNode
-		depth int
-		xFrac float32
-		wFrac float32
-	}
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6))).Children(func() {
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
-			ui.Text("Flamegraph").Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
-			ui.Spacer()
-			ui.Show(func() bool { return l.flameZoomPath.Get() != "" }, func() {
-				ui.Button("Reset zoom").OnClick(func() { l.flameZoomPath.Set("") })
-			})
-		})
+	ui.Dynamic(func() {
+		idx := l.profileSampleIdx.Get()
+		if idx < 0 || idx >= len(prof.Types) {
+			idx = 0
+		}
+		unit := ""
+		if idx < len(prof.Units) {
+			unit = prof.Units[idx]
+		}
+		sampleType := ""
+		if idx < len(prof.Types) {
+			sampleType = strings.ReplaceAll(prof.Types[idx], "_", " ")
+		}
+		root := buildProfileTree(prof, idx)
+		if root.value <= 0 {
+			return
+		}
+		query := strings.TrimSpace(l.profileSearch.Get())
+		zoomName := l.flameZoomPath.Get()
+		blocks, maxDepth := layoutFlameBlocks(root, zoomName)
+		pkgs := topProfilePackages(prof, idx)
 
-		canvas := ui.Box().Style(s.Of(
-			s.Width(s.Fill), s.Height(180), s.Radius(8),
-			s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorBannerBg),
-			s.Cursor(s.CursorPointer),
-		))
-		var boxes []flameRect
-		canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-			boxes = boxes[:0]
-			idx := l.profileSampleIdx.Peek()
-			root := buildProfileTree(prof, idx)
-			if root.value <= 0 {
-				return
+		canvasH := max(float32(180), float32(maxDepth+1)*30+12)
+
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Padding(4, 0))).Children(func() {
+			// Header: Sampled flamegraph + metric total
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center))).Children(func() {
+				ui.Text("Sampled flamegraph").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
+				ui.Spacer()
+				ui.Textf("%s · %s", sampleType, formatProfileWeight(root.value, unit)).
+					Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			})
+
+			// Subtitle + search match summary
+			subtitle := "Width shows sample weight, not elapsed time. Select a frame to inspect it; double-click to zoom into it."
+			if query != "" {
+				matched := flameMatchWeight(prof, idx, query)
+				pct := float64(matched) / float64(max(root.value, 1)) * 100
+				subtitle += fmt.Sprintf(" Frames matching %q appear in %.1f%% of samples.", query, pct)
 			}
-			focusName := l.flameZoomPath.Peek()
-			focus := root
-			if focusName != "" {
-				var find func(*flameNode) *flameNode
-				find = func(n *flameNode) *flameNode {
-					if n.name == focusName {
-						return n
+			ui.Text(subtitle).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+
+			ui.Show(func() bool { return zoomName != "" }, func() {
+				ui.Row().Style(s.Of(s.Width(s.Fill))).Children(func() {
+					ui.Button("Reset zoom").OnClick(func() { l.flameZoomPath.Set("") })
+				})
+			})
+
+			// Package legend row
+			if len(pkgs) > 0 {
+				ui.Row().Style(s.Of(s.Width(s.Fill), s.Wrap(true), s.Gap(10), s.Align(s.Center))).Children(func() {
+					ui.Text("Colour shows the package:").Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+					for _, pkg := range pkgs {
+						ui.Row().Style(s.Of(s.Gap(4), s.Align(s.Center))).Children(func() {
+							ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(2), s.Background(packageTileColor(pkg.name))))
+							ui.Text(pkg.name).Style(s.Of(s.FontSize(11), s.Font("monospace"), s.TextColor(colorNavText)))
+						})
 					}
-					for _, c := range n.children {
-						if got := find(c); got != nil {
-							return got
+				})
+			}
+
+			// Scrollable flamegraph canvas
+			ui.ScrollView().Style(s.Of(
+				s.Width(s.Fill), s.MaxHeight(360), s.Radius(8),
+				s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Background(colorBannerBg),
+			)).Children(func() {
+				canvas := ui.Box().Style(s.Of(
+					s.Width(s.Fill), s.Height(canvasH), s.Cursor(s.CursorPointer),
+				))
+				var boxes []flameRect
+				var canvasRect ui.Rect
+				var hovered *flameRect
+
+				canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+					canvasRect = r
+					boxes = boxes[:0]
+					selName := l.flameSelected.Peek()
+					qLow := strings.ToLower(query)
+					textCol := p.Theme().Resolve(s.LightDark(s.RGB(18, 18, 22), s.RGB(245, 247, 250)))
+					shareCol := p.Theme().Resolve(s.LightDark(s.RGBA(18, 18, 22, 0.72), s.RGBA(245, 247, 250, 0.76)))
+					white := s.RGB(255, 255, 255)
+					borderSoft := p.Theme().Resolve(s.LightDark(s.RGBA(255, 255, 255, 0.55), s.RGBA(255, 255, 255, 0.14)))
+					selOutline := p.Theme().Resolve(s.Hex("#2563eb"))
+					matchOutline := p.Theme().Resolve(s.Hex("#d97706"))
+
+					const rowH = float32(28)
+					for _, b := range blocks {
+						y := r.Y + r.H - float32(b.depth+1)*(rowH+2) - 4
+						x := r.X + 4 + b.xFrac*(r.W-8)
+						w := max(b.wFrac*(r.W-8)-1, 1.5)
+						rect := ui.Rect{X: x, Y: y, W: w, H: rowH}
+						boxes = append(boxes, flameRect{box: rect, node: b.node})
+
+						matched := qLow != "" && strings.Contains(strings.ToLower(b.node.name), qLow)
+						dimmed := qLow != "" && b.depth > 0 && !matched
+
+						var col s.Color
+						var txtCol, sCol s.Color
+						if b.depth == 0 {
+							col = colorBrandBlue
+							txtCol = white
+							sCol = s.RGBA(255, 255, 255, 0.85)
+						} else {
+							col = p.Theme().Resolve(packageTileColor(b.node.name))
+							txtCol = textCol
+							sCol = shareCol
+						}
+						if dimmed {
+							col = col.Alpha(0.30)
+							txtCol = txtCol.Alpha(0.35)
+							sCol = sCol.Alpha(0.35)
+						}
+						p.Fill(rect, col, 4)
+						p.Border(rect, borderSoft, 1, 4)
+
+						if selName != "" && b.node.name == selName {
+							p.Border(rect, selOutline, 2, 4)
+						} else if matched {
+							p.Border(rect, matchOutline, 1.5, 4)
+						}
+
+						if w > 52 {
+							pctStr := fmt.Sprintf("%.1f%%", float64(b.node.value)/float64(max(root.value, 1))*100)
+							shareW := float32(0)
+							if w > 170 {
+								shareTL := p.ShapeText(pctStr, s.Of(s.FontSize(10)), 0)
+								shareW = shareTL.Width + 10
+								p.Text(shareTL, rect.X+rect.W-shareTL.Width-6, rect.Y+(rect.H-shareTL.Height)/2, sCol)
+							}
+							nameTL := p.ShapeText(shortGoroutineName(b.node.name), s.Of(s.FontSize(11), s.Font("monospace")), max(w-12-shareW, 8))
+							p.Text(nameTL, rect.X+6, rect.Y+(rect.H-nameTL.Height)/2, txtCol)
+						}
+					}
+
+					if hovered != nil {
+						pctStr := fmt.Sprintf("%.1f%% of total", float64(hovered.node.value)/float64(max(root.value, 1))*100)
+						tipText := fmt.Sprintf("%s\n%s\nIncluding callees: %s · Self: %s",
+							hovered.node.name,
+							pctStr,
+							formatProfileWeight(hovered.node.value, unit),
+							formatProfileWeight(flameNodeSelf(hovered.node), unit),
+						)
+						tl := p.ShapeText(tipText, s.Of(s.FontSize(11)), 320)
+						boxW := tl.Width + 18
+						boxH := tl.Height + 14
+						bx := min(max(r.X+6, hovered.box.X), r.X+r.W-boxW-6)
+						by := hovered.box.Y - boxH - 6
+						if by < r.Y+4 {
+							by = hovered.box.Y + hovered.box.H + 6
+						}
+						cardBg := p.Theme().Resolve(colorMainBg)
+						cardBdr := p.Theme().Resolve(colorCardBorder)
+						tipTxt := p.Theme().Resolve(colorNavActiveTxt)
+						p.Fill(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, cardBg, 8)
+						p.Border(ui.Rect{X: bx, Y: by, W: boxW, H: boxH}, cardBdr, 1, 8)
+						p.Text(tl, bx+9, by+7, tipTxt)
+					}
+				})
+
+				hitFlameBox := func(evX, evY float32) *flameRect {
+					if canvasRect.W <= 0 {
+						return nil
+					}
+					wx, wy := canvasRect.X+evX, canvasRect.Y+evY
+					for i := len(boxes) - 1; i >= 0; i-- {
+						b := boxes[i].box
+						if wx >= b.X && wx <= b.X+b.W && wy >= b.Y && wy <= b.Y+b.H {
+							cp := boxes[i]
+							return &cp
 						}
 					}
 					return nil
 				}
-				if got := find(root); got != nil {
-					focus = got
-				}
-			}
-			var queue []placed
-			queue = append(queue, placed{node: focus, depth: 0, xFrac: 0, wFrac: 1})
-			const rowH = float32(20)
-			for len(queue) > 0 {
-				cur := queue[0]
-				queue = queue[1:]
-				y := r.Y + r.H - float32(cur.depth+1)*(rowH+2) - 4
-				if y < r.Y+4 {
-					continue
-				}
-				x := r.X + 4 + cur.xFrac*(r.W-8)
-				w := max(cur.wFrac*(r.W-8)-1, 1)
-				rect := ui.Rect{X: x, Y: y, W: w, H: rowH}
-				boxes = append(boxes, flameRect{box: rect, name: cur.node.name, val: cur.node.value})
-				col := packageColor(cur.node.name, 74)
-				if cur.node == focus {
-					col = s.Hex("#0055ff")
-				}
-				p.Fill(rect, col, 3)
-				if w > 34 {
-					tl := p.ShapeText(shortGoroutineName(cur.node.name), s.Of(s.FontSize(10)), w-6)
-					txtCol := s.RGB(18, 18, 22)
-					if cur.node == focus {
-						txtCol = s.RGB(255, 255, 255)
+
+				canvas.OnHover(func(in bool) {
+					if !in {
+						hovered = nil
+						canvas.Repaint()
 					}
-					p.Text(tl, rect.X+4, rect.Y+(rect.H-tl.Height)/2, txtCol)
-				}
-				sort.Slice(cur.node.children, func(i, j int) bool {
-					return cur.node.children[i].value > cur.node.children[j].value
 				})
-				offset := cur.xFrac
-				for _, ch := range cur.node.children {
-					wf := cur.wFrac * (float32(ch.value) / float32(max(cur.node.value, 1)))
-					if wf*(r.W-8) >= 2 {
-						queue = append(queue, placed{node: ch, depth: cur.depth + 1, xFrac: offset, wFrac: wf})
-					}
-					offset += wf
-				}
-			}
-		})
-		canvas.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind != ui.PointerPress {
-				return
-			}
-			for _, b := range boxes {
-				if ev.X >= 0 && ev.Y >= 0 && b.box.W > 0 {
-					// PointerEvent.X/Y are relative to element; check relative coords by comparing height/offset if needed.
-					_ = b
-				}
-			}
-			if len(boxes) > 0 {
-				originX := boxes[0].box.X - 4
-				originY := boxes[0].box.Y + boxes[0].box.H - (180 - 4)
-				wx, wy := originX+ev.X, originY+ev.Y
-				for i := len(boxes) - 1; i >= 0; i-- {
-					b := boxes[i].box
-					if wx >= b.X && wx <= b.X+b.W && wy >= b.Y && wy <= b.Y+b.H {
-						if boxes[i].name == "All samples" {
-							l.flameZoomPath.Set("")
-						} else {
-							l.flameZoomPath.Set(boxes[i].name)
+				canvas.OnPointer(func(ev ui.PointerEvent) {
+					switch ev.Kind {
+					case ui.PointerMove:
+						hovered = hitFlameBox(ev.X, ev.Y)
+						canvas.Repaint()
+					case ui.PointerPress:
+						hit := hitFlameBox(ev.X, ev.Y)
+						if hit == nil {
+							return
 						}
-						return
+						if ev.Clicks >= 2 {
+							if hit.node.name == "All samples" {
+								l.flameZoomPath.Set("")
+							} else {
+								l.flameZoomPath.Set(hit.node.name)
+							}
+						}
+						l.flameSelected.Set(hit.node.name)
 					}
+				})
+				ui.Effect(func() {
+					_ = l.flameSelected.Get()
+					canvas.Repaint()
+				})
+			})
+
+			// Frame details + Called from / Calls inspector below Flamegraph
+			ui.Dynamic(func() {
+				selName := l.flameSelected.Get()
+				var selNode *flameNode
+				if selName != "" {
+					selNode = findFlameNode(root, selName)
 				}
-			}
+
+				ui.Column().Style(s.Of(
+					s.Width(s.Fill), s.Padding(12, 0, 4, 0), s.Gap(8),
+					s.BorderWidth(1, 0, 0, 0), s.BorderColor(colorCardBorder),
+				)).Children(func() {
+					hdr := "Frame details"
+					title := "Select a function to inspect its samples"
+					if selNode != nil {
+						hdr = "Selected frame"
+						title = selNode.name
+					}
+					ui.Text(hdr).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText)))
+					ui.Text(title).Style(s.Of(s.FontSize(12), s.Font("monospace"), s.FontWeight(s.Medium))).Selectable()
+
+					if selNode != nil {
+						pct := float64(selNode.value) / float64(max(root.value, 1)) * 100
+						ui.Row().Style(s.Of(s.Width(s.Fill))).Children(func() {
+							ui.Text("Including callees").Style(s.Of(s.Grow(1), s.FontSize(12), s.TextColor(colorNavText)))
+							ui.Textf("%s · %.1f%%", formatProfileWeight(selNode.value, unit), pct).Style(s.Of(s.FontSize(12)))
+						})
+						ui.Row().Style(s.Of(s.Width(s.Fill))).Children(func() {
+							ui.Text("Self").Style(s.Of(s.Grow(1), s.FontSize(12), s.TextColor(colorNavText)))
+							ui.Text(formatProfileWeight(flameNodeSelf(selNode), unit)).Style(s.Of(s.FontSize(12)))
+						})
+						ui.Text("Self excludes samples attributed to called functions.").
+							Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+
+						if selNode != root {
+							ui.Row().Style(s.Of(s.Width(s.Fill))).Children(func() {
+								ui.Button("Zoom to this frame").OnClick(func() {
+									l.flameZoomPath.Set(selNode.name)
+								})
+							})
+						}
+
+						callers, callees := flameNeighbours(root, selNode.name)
+						if len(callers) > 0 || len(callees) > 0 {
+							ui.Row().Style(s.Of(s.Width(s.Fill), s.Padding(6, 0, 0, 0), s.Gap(16), s.Align(s.Start))).Children(func() {
+								l.flameNeighbourCol("Called from", callers, unit)
+								l.flameNeighbourCol("Calls", callees, unit)
+							})
+						}
+					} else {
+						ui.Text("Hover or focus for a preview. Select to keep the details here.").
+							Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+					}
+				})
+			})
 		})
-		ui.Effect(func() {
-			_ = l.profileSampleIdx.Get()
-			_ = l.flameZoomPath.Get()
-			canvas.Repaint()
-		})
+	})
+}
+
+func (l *labWindow) flameNeighbourCol(title string, list []namedWeight, unit string) {
+	ui.Column().Style(s.Of(s.Grow(1), s.Gap(4))).Children(func() {
+		ui.Text(title).Style(s.Of(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(colorNavText)))
+		if len(list) == 0 {
+			ui.Text("None recorded").Style(s.Of(s.FontSize(11), s.TextColor(colorMutedLabel)))
+			return
+		}
+		for _, entry := range list {
+			item := entry
+			ui.ButtonBase().Label(item.name).OnClick(func() {
+				l.flameSelected.Set(item.name)
+			}).Style(s.Of(
+				s.Width(s.Fill), s.Padding(3, 6), s.Radius(6), s.Gap(8), s.Align(s.Center),
+				s.Hover(s.Background(colorNavHover)),
+			)).Children(func() {
+				ui.Text(shortGoroutineName(item.name)).Style(s.Of(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.SingleLine(true)))
+				ui.Text(formatProfileWeight(item.value, unit)).Style(s.Of(s.FontSize(11), s.TextColor(colorNavText), s.NoShrink(true)))
+			})
+		}
 	})
 }
 
