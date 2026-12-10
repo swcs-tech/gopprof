@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -1402,20 +1403,33 @@ func (l *labWindow) settingsDialog() {
 }
 
 // openLab opens the native lab window, on a capture when one is given.
-func openLab(args []string) error {
-	if len(args) > 1 {
-		return errors.New("usage: gofunc app [capture.json]")
+func openLab(ctx context.Context, args []string) error {
+	set := flag.NewFlagSet("app", flag.ContinueOnError)
+	pprofAddr := registerPprofFlag(set)
+	if err := set.Parse(args); err != nil {
+		return err
 	}
-	l := newLabWindow()
-	if len(args) == 1 {
-		report, err := readArtifactFile(args[0])
+	rest := set.Args()
+	if len(rest) > 1 {
+		return errors.New("usage: gofunc app [-pprof [addr]] [capture.json]")
+	}
+	if pprofAddr.addr != "" {
+		_, stopPprof, err := startPprofServer(ctx, pprofAddr.addr)
 		if err != nil {
 			return err
 		}
-		if err = l.load(filepath.Base(args[0]), report); err != nil {
+		defer stopPprof()
+	}
+	l := newLabWindow()
+	if len(rest) == 1 {
+		report, err := readArtifactFile(rest[0])
+		if err != nil {
 			return err
 		}
-		l.path.Set(args[0])
+		if err = l.load(filepath.Base(rest[0]), report); err != nil {
+			return err
+		}
+		l.path.Set(rest[0])
 	}
 	mygo.App.WhenReady(func() {
 		l.win = mygo.NewWindow(mygo.WindowOptions{

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,21 +36,34 @@ type captureResult struct {
 }
 
 func inspectTerminal(ctx context.Context, args []string) error {
-	if len(args) > 1 {
-		return errors.New("usage: gofunc tui [capture.json]")
+	set := flag.NewFlagSet("tui", flag.ContinueOnError)
+	pprofAddr := registerPprofFlag(set)
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	rest := set.Args()
+	if len(rest) > 1 {
+		return errors.New("usage: gofunc tui [-pprof [addr]] [capture.json]")
 	}
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		return errors.New("gofunc tui requires an interactive terminal")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := terminalCapture{ctx: ctx, name: "Worker Pool", width: 80, height: 24}
-	if len(args) == 1 {
-		report, err := readCapture(args[0])
+	if pprofAddr.addr != "" {
+		_, stopPprof, err := startPprofServer(ctx, pprofAddr.addr)
 		if err != nil {
 			return err
 		}
-		m.name = filepath.Base(args[0])
+		defer stopPprof()
+	}
+	m := terminalCapture{ctx: ctx, name: "Worker Pool", width: 80, height: 24}
+	if len(rest) == 1 {
+		report, err := readCapture(rest[0])
+		if err != nil {
+			return err
+		}
+		m.name = filepath.Base(rest[0])
 		if err = m.load(report); err != nil {
 			return err
 		}

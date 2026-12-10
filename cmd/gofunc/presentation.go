@@ -12,13 +12,13 @@ import (
 
 const helpText = `gofunc
 
-  serve [-addr 127.0.0.1:7070] [-static dist] [-allow-origin https://your-site.vercel.app]
+  serve [-addr 127.0.0.1:7070] [-static dist] [-allow-origin https://your-site.vercel.app] [-pprof [localhost:6060]]
   labs
   lab <id> [-variant minimal|production|broken] [-mode trace|profile|race]
   <mode> [-dir path] [-entry .] [-timeout 120000] [-- go run .]
   tool [-dir path] -- <tool-name> [arguments]
-  tui [capture.json]  (inspect a trace or capture Worker Pool)
-  app [capture.json]  (the same capture in a native window)
+  tui [-pprof [localhost:6060]] [capture.json]  (inspect a trace or capture Worker Pool)
+  app [-pprof [localhost:6060]] [capture.json]  (the same capture in a native window)
   demo worker-pool [-no-browser]
   open [-out viewer.html] <capture.json>
   diff [-markdown] <before.json> <after.json>

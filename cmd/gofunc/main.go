@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	case "tui":
 		return inspectTerminal(ctx, args[1:])
 	case "app":
-		return openLab(args[1:])
+		return openLab(ctx, args[1:])
 	case "open":
 		return openCapture(args[1:])
 	case "demo":
@@ -158,8 +158,16 @@ func serve(ctx context.Context, args []string) error {
 	allowedOrigin := set.String("allow-origin", "", "pair local execution with this exact HTTPS website origin")
 	hosted := set.Bool("hosted", false, "isolated curated labs only")
 	image := set.String("image", "gofunc-sandbox:local", "sandbox Docker image")
+	pprofAddr := registerPprofFlag(set)
 	if err := set.Parse(args); err != nil {
 		return err
+	}
+	if pprofAddr.addr != "" {
+		_, stopPprof, err := startPprofServer(ctx, pprofAddr.addr)
+		if err != nil {
+			return err
+		}
+		defer stopPprof()
 	}
 	if !*hosted && !strings.HasPrefix(*addr, "127.0.0.1:") && !strings.HasPrefix(*addr, "localhost:") {
 		return errors.New("local execution server must bind to loopback")
