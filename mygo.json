@@ -1,0 +1,8 @@
+{
+  "name": "gofunc",
+  "identifier": "xyz.gofunc.lab",
+  "version": "0.2.3",
+  "main": "./cmd/gofunc",
+  "out": "dist/mygo",
+  "linux": { "webview": false, "categories": ["Development"] }
+}

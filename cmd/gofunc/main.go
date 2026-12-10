@@ -41,6 +41,8 @@ func run(ctx context.Context, args []string) error {
 		return err
 	case "tui":
 		return inspectTerminal(ctx, args[1:])
+	case "app":
+		return openLab(args[1:])
 	case "open":
 		return openCapture(args[1:])
 	case "demo":

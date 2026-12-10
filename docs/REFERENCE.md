@@ -48,10 +48,36 @@ References: [Go command](https://pkg.go.dev/cmd/go),
 [runtime metrics](https://pkg.go.dev/runtime/metrics), and
 [Go diagnostics](https://go.dev/doc/diagnostics).
 
+## Native Lab Window
+
+`gofunc app [capture.json]` shows a capture in a native window built with
+[MyGo](https://github.com/egoist/mygo) 1.0.0-beta.10: goroutines on the left, the
+chosen goroutine's timeline and intervals on the right, and the reason and stack
+frames recorded at the chosen interval. It draws its own interface with package
+`ui`; no webview, browser or local web server is involved. `Capture Worker Pool`
+records a fresh trace in the window, and `Open` reads the path typed beside it.
+
+The window covers inspection; the Compare view, flame graphs, the 46 learn labs
+and the standalone HTML export stay with `diff`, `open`, `serve` and the browser
+lab. `gofunc tui` is unchanged.
+
+MyGo needs Go 1.27.3, which `go.mod` pins. `mygo.json` describes the desktop app
+(`main` is `./cmd/gofunc`). Develop and package it with the CLI pinned in `go.mod`:
+
+```sh
+make app                    # run the native lab from bin/gofunc
+make mygo                   # bundle the desktop app with the git version
+go tool mygo dev            # live reload
+go tool mygo build          # bundles in dist/mygo, one directory per platform
+go tool mygo vet ./cmd/gofunc
+```
+
+`cmd/gofunc/app_test.go` runs the view without a window through `ui.NewTester`.
+
 ## Website And Hosted Labs
 
 `make web` produces `dist`, including the browser parser. `vercel.json` configures
-that static build; the build environment needs Go 1.26.5 and Bun. The website can inspect imported
+that static build; the build environment needs Go 1.27.3 and Bun. The website can inspect imported
 artifacts without an execution server. Imported files are not uploaded.
 
 For hosted execution, build `make sandbox`, then run the engine on a separate

@@ -4,7 +4,7 @@ ifeq ($(LOW_MEMORY),1)
 GO_BUILD = GOMAXPROCS=2 go build -p=1
 endif
 
-.PHONY: test integration check build wasm web dev tui sandbox vercel
+.PHONY: test integration check build wasm web dev tui app mygo sandbox vercel
 build:
 	$(GO_BUILD) -o bin/gofunc$(shell go env GOEXE) ./cmd/gofunc
 wasm:
@@ -17,6 +17,10 @@ dev: build web
 	./bin/gofunc serve
 tui: build
 	bun run tui
+app: build
+	./bin/gofunc$(shell go env GOEXE) app
+mygo:
+	go tool mygo build -version "$(shell git describe --tags --always)"
 sandbox:
 	docker build -f Dockerfile.sandbox -t gofunc-sandbox:local .
 test:
@@ -25,6 +29,7 @@ integration:
 	go test -tags=integration -v ./...
 check: test integration
 	go vet ./...
+	go tool mygo vet ./cmd/gofunc
 	bun run check:tui
 	bun test tui/app.test.tsx web/src/model.test.ts
 	bun run build

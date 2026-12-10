@@ -28,6 +28,8 @@ gofunc lab worker-pool -mode trace > worker-pool.gofunc.json
 gofunc tui worker-pool.gofunc.json
 ```
 
+`gofunc app [capture.json]` opens the same capture in a native window instead: a list of goroutines, the chosen goroutine's timeline, its intervals, and the stack recorded at the one you pick. It needs no browser and no web server; `Capture Worker Pool` records a fresh trace in the window. Builds and bundles for the desktop use MyGo 1.0.0-beta.10, the Go version `go.mod` pins.
+
 Open the browser lab, choose Import a capture, and select the JSON report. In Timeline, select a colored interval to see which goroutine was running or waiting, for how long, and which stack frames the trace recorded. To compare behavior, repeat the capture with `-variant production` or `-variant broken`. [Open the lab](https://gofunc.xyz/lab)
 
 <img src="docs/readme/workspace.png" alt="Go source beside a captured goroutine timeline in the Scheduler Distribution experiment" width="100%">

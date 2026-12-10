@@ -1,3 +1,7 @@
 version: "2"
+# The module builds with Go 1.27.3 for MyGo; the linter may be built with an
+# older Go, so it analyses the tree as the oldest language version we target.
+run:
+  go: "1.26"
 linters:
   default: standard
