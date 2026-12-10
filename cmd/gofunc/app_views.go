@@ -1774,21 +1774,10 @@ func (l *labWindow) distributedTabView() {
 	})
 }
 
-func (l *labWindow) challengesTabView() {
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
-		ui.Text("Challenges").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-		ui.Text("Practice distributed systems and Go fundamentals locally, then inspect captured traces in the workspace.").
-			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
-		l.compactActionButton("Open Repository runner", iconFileCode2, func() {
-			l.activeView.Set(viewRepository)
-		})
-	})
-}
-
 func (l *labWindow) toolsTabView() {
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(12))).Children(func() {
 		ui.Text("Go engineering tools").Style(s.Of(s.FontSize(18), s.FontWeight(s.Medium)))
-		ui.Text("Choose a Go tool, read its description, then run it against the editor or a local repository.").
+		ui.Text("Choose a Go tool, read its command description, then run it against the editor or a local repository. Inspect the output and any generated artifacts below. Available tools depend on the connected runner and its Go version.").
 			Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
 
 		ui.Row().Style(s.Of(s.Width(s.Fill), s.Wrap(true), s.Gap(6))).Children(func() {
@@ -1796,7 +1785,7 @@ func (l *labWindow) toolsTabView() {
 				modeName := m
 				ui.ButtonBase().Label(modeName).OnClick(func() { l.setMode(modeName) }).
 					Style(s.Of(
-						s.Padding(5, 10), s.Radius(6), s.Gap(5),
+						s.Padding(6, 12), s.Radius(8), s.Gap(6),
 						s.Dynamic(func() s.Attr {
 							if l.mode.Get() == modeName {
 								return s.Of(s.Background(colorBrandBlue), s.TextColor(s.Hex("#ffffff")))
@@ -1805,7 +1794,16 @@ func (l *labWindow) toolsTabView() {
 						}),
 					)).
 					Children(func() {
-						ui.Text(modeName).Style(s.Of(s.FontSize(12)))
+						ui.Icon(iconSettings2).Style(s.Of(
+							s.Width(14), s.Height(14),
+							s.Dynamic(func() s.Attr {
+								if l.mode.Get() == modeName {
+									return s.TextColor(s.Hex("#ffffff"))
+								}
+								return s.TextColor(colorNavText)
+							}),
+						))
+						ui.Text(modeName).Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium)))
 					})
 			}
 		})
@@ -1816,10 +1814,66 @@ func (l *labWindow) toolsTabView() {
 					return desc
 				}
 				return ""
-			}).Style(s.Of(s.FontSize(12), s.TextColor(colorNavText)))
+			}).Style(s.Of(s.FontSize(13), s.TextColor(colorNavText)))
 		})
 
-		ui.PrimaryButton(func() string { return "Run " + l.mode.Get() }).Disabled(l.busy).
-			OnClick(func() { l.runExperiment(ui.Current(), nil) })
+		// Local repository / command / target options matching web Tools form-stack
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(10))).Children(func() {
+			ui.Text("Repository directory · leave empty to use the editor").
+				Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+			ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))).Children(func() {
+				ui.TextInput(l.repoDir).
+					Placeholder("D:\\path\\to\\repository").
+					Label("Repository directory").
+					Style(s.Of(s.Grow(1), s.FontSize(13)))
+				ui.Button("Browse…").OnClick(func() { l.browseRepository(ui.Current()) })
+			})
+
+			ui.Text("Package entry").Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+			ui.TextInput(l.repoEntry).
+				Placeholder(".").
+				Label("Package entry").
+				Style(s.Of(s.Width(220), s.FontSize(13)))
+
+			ui.Show(func() bool { return l.mode.Get() == "tool" }, func() {
+				ui.Text("Explicit go tool command · JSON argument array").
+					Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+				ui.TextInput(l.repoCommand).
+					Placeholder(`["go","tool","pprof","-top","cpu.pprof"]`).
+					Label("Explicit go tool command").
+					Style(s.Of(s.Width(s.Fill), s.FontSize(13)))
+			})
+
+			ui.Show(func() bool {
+				m := l.mode.Get()
+				return m == "fuzz" || m == "ssa"
+			}, func() {
+				ui.Text(func() string {
+					if l.mode.Get() == "fuzz" {
+						return "Fuzz target"
+					}
+					return "SSA function"
+				}).Style(s.Of(s.FontSize(12), s.FontWeight(s.Medium)))
+				ui.TextInput(l.ssaFn).
+					Placeholder("main").
+					Label("Tool target function").
+					Style(s.Of(s.Width(240), s.FontSize(13)))
+			})
+		})
+
+		ui.ButtonBase().Label("Run tool").Disabled(l.busy).
+			OnClick(func() { l.runExperiment(ui.Current(), nil) }).
+			Style(s.Of(
+				s.Padding(8, 16), s.Radius(8), s.Gap(8),
+				s.Background(colorBrandBlue), s.TextColor(s.Hex("#ffffff")),
+				s.Hover(s.Background(colorBrandBlueHov)),
+			)).
+			Children(func() {
+				ui.Icon(iconPlay).Style(s.Of(s.Width(14), s.Height(14), s.TextColor(s.Hex("#ffffff"))))
+				ui.Text(func() string { return "Run " + l.mode.Get() }).
+					Style(s.Of(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Hex("#ffffff"))))
+			})
+
+		l.toolEvidenceView()
 	})
 }

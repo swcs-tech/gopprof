@@ -52,6 +52,7 @@ type distributedCapture struct {
 // labWindow is the native lab: collapsible navigation sidebar, Home page,
 // Go code editor, runtime controls, and observation views.
 type labWindow struct {
+	win          *mygo.Window
 	page         *ui.Signal[labPageKind]
 	collapsed    *ui.Signal[bool]
 	settingsOpen *ui.Signal[bool]
@@ -125,6 +126,12 @@ type labWindow struct {
 	repoEntry   *ui.Signal[string]
 	repoCommand *ui.Signal[string]
 	distributed *ui.Signal[[]distributedCapture]
+
+	// Challenges state
+	challengeTrack      *ui.Signal[string]
+	challengeSelectedID *ui.Signal[string]
+	challengeSearchOpen *ui.Signal[bool]
+	challengeQuery      *ui.Signal[string]
 }
 
 var (
@@ -196,6 +203,11 @@ func newLabWindow() *labWindow {
 	buf := editor.NewBuffer(starterSource)
 	buf.SetLanguage(editor.LanguageFor("main.go"))
 
+	firstChallengeID := ""
+	if len(allChallenges) > 0 {
+		firstChallengeID = allChallenges[0].ID
+	}
+
 	l := &labWindow{
 		page:         ui.NewSignal(pageHome),
 		collapsed:    ui.NewSignal(false),
@@ -257,6 +269,11 @@ func newLabWindow() *labWindow {
 		repoEntry:   ui.NewSignal("."),
 		repoCommand: ui.NewSignal(`["go","test","."]`),
 		distributed: ui.NewSignalFunc([]distributedCapture(nil), nil),
+
+		challengeTrack:      ui.NewSignal("Fly.io"),
+		challengeSelectedID: ui.NewSignal(firstChallengeID),
+		challengeSearchOpen: ui.NewSignal(false),
+		challengeQuery:      ui.NewSignal(""),
 	}
 
 	l.editorState = &editor.State{
@@ -642,8 +659,45 @@ func (l *labWindow) runExperiment(c *ui.Context, overrides map[string]string) {
 	fn := ""
 	if f, ok := overrides["function"]; ok {
 		fn = f
-	} else if mode == "ssa" {
+	} else if mode == "ssa" || mode == "fuzz" {
 		fn = l.ssaFn.Peek()
+	}
+
+	view := l.activeView.Peek()
+	dir := strings.TrimSpace(l.repoDir.Peek())
+	if len(overrides) == 0 && (view == viewRepository || (view == viewTools && dir != "")) {
+		if dir == "" {
+			l.notice.Set("Enter a repository directory path first.")
+			return
+		}
+		var cmdArgs []string
+		if view == viewRepository || mode == "tool" || mode == "run" {
+			var err error
+			cmdArgs, err = parseCommandArgs(l.repoCommand.Peek())
+			if err != nil {
+				l.notice.Set(err.Error())
+				return
+			}
+		}
+		entry := strings.TrimSpace(l.repoEntry.Peek())
+		if entry == "" {
+			entry = "."
+		}
+		l.start(c, filepath.Base(dir), func(ctx context.Context) (*experiment.Report, error) {
+			return server.Execute(ctx, server.RunRequest{
+				Request: experiment.Request{
+					Dir:        dir,
+					Entry:      entry,
+					Command:    cmdArgs,
+					Mode:       mode,
+					Function:   fn,
+					GOMAXPROCS: procs,
+					GOGC:       gogc,
+					TimeoutMS:  120000,
+				},
+			})
+		})
+		return
 	}
 
 	title := "Scratch experiment"
@@ -879,11 +933,56 @@ func (l *labWindow) view() {
 			l.runExperiment(ui.Current(), nil)
 		}
 	})
-	ui.Row().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorSidebarBg))).Children(func() {
-		l.sidebar()
-		l.mainShell()
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if l.page.Peek() == pageWorkspace && l.activeView.Peek() == viewChallenges {
+			l.challengeQuery.Set("")
+			l.challengeSearchOpen.Set(!l.challengeSearchOpen.Peek())
+		}
+	})
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorSidebarBg))).Children(func() {
+		l.titleBar()
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip))).Children(func() {
+			l.sidebar()
+			l.mainShell()
+		})
 	})
 	l.settingsDialog()
+	l.challengeSearchDialog()
+}
+
+func (l *labWindow) titleBar() {
+	c := ui.Current()
+	bar := c.TitleBar()
+	ui.Row().DragWindow().Label("Window title bar").Style(s.Of(
+		s.Width(s.Fill),
+		s.Background(colorSidebarBg),
+		s.Align(s.Center),
+		s.NoShrink(true),
+		s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			return s.Of(s.Height(max(b.Height, 36)), s.Padding(0, b.Right, 0, b.Left))
+		}),
+	)).Children(func() {
+		// Centered title across the full bar; placed before the logo so the
+		// top-left home button keeps hit-test priority.
+		ui.Row().Style(s.Of(
+			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+			s.Justify(s.Center), s.Align(s.Center),
+		)).Children(func() {
+			ui.Text("gopprof").Style(s.Of(
+				s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(colorNavActiveTxt),
+			))
+		})
+
+		// Top-left logo
+		ui.Row().Style(s.Of(s.Align(s.Center), s.Padding(0, 0, 0, 10))).Children(func() {
+			ui.ButtonBase().Label("gopprof home").Tooltip("Home").OnClick(l.goHome).
+				Style(s.Of(s.Padding(2, 6), s.Radius(6), s.Hover(s.Background(colorNavHover)))).
+				Children(func() {
+					ui.Image(iconGopherHat).Style(s.Of(s.Width(16), s.Height(24)))
+				})
+		})
+	})
 }
 
 func (l *labWindow) sidebar() {
@@ -892,13 +991,13 @@ func (l *labWindow) sidebar() {
 			ui.Animate(sidebarTransition),
 			s.Dynamic(func() s.Attr {
 				if l.collapsed.Get() {
-					return s.Of(s.Width(52), s.Padding(16, 8, 12, 8), s.Align(s.Center))
+					return s.Of(s.Width(52), s.Padding(8, 8, 12, 8), s.Align(s.Center))
 				}
-				return s.Of(s.Width(225), s.Padding(16, 12, 12, 12), s.Align(s.Stretch))
+				return s.Of(s.Width(225), s.Padding(8, 12, 12, 12), s.Align(s.Stretch))
 			}),
 		),
 	).Children(func() {
-		ui.Row().Style(s.Of(s.Height(36), s.Align(s.Center), s.Margin(0, 0, 18, 0), s.NoShrink(true),
+		ui.Row().Style(s.Of(s.Height(32), s.Align(s.Center), s.Margin(0, 0, 10, 0), s.NoShrink(true),
 			s.Dynamic(func() s.Attr {
 				if l.collapsed.Get() {
 					return s.Justify(s.Center)
@@ -907,11 +1006,6 @@ func (l *labWindow) sidebar() {
 			}),
 		)).Children(func() {
 			ui.Show(func() bool { return !l.collapsed.Get() }, func() {
-				ui.ButtonBase().Label("gofunc home").OnClick(l.goHome).
-					Style(s.Of(s.Padding(3, 6), s.Radius(8), s.Hover(s.Background(colorNavHover)))).
-					Children(func() {
-						ui.Image(iconGopherHat).Style(s.Of(s.Width(20), s.Height(30)))
-					})
 				ui.Spacer()
 			})
 			ui.ButtonBase().
@@ -1016,8 +1110,14 @@ func (l *labWindow) sidebar() {
 						c := ui.Current()
 						if c.Theme().Dark {
 							c.SetTheme(gofuncLightTheme())
+							if l.win != nil {
+								l.win.SetWindowButtonsTheme(mygo.ThemeLight)
+							}
 						} else {
 							c.SetTheme(gofuncDarkTheme())
+							if l.win != nil {
+								l.win.SetWindowButtonsTheme(mygo.ThemeDark)
+							}
 						}
 					}).
 					Style(s.Of(s.Width(28), s.Height(28), s.Radius(6), s.TextColor(colorNavText), s.Hover(s.Background(colorNavHover)))).
@@ -1130,8 +1230,8 @@ func (l *labWindow) patternCategory(cat labCategory) {
 
 func (l *labWindow) mainShell() {
 	ui.Column().Style(s.Of(
-		s.Grow(1), s.Height(s.Fill), s.Margin(6, 0, 0, 0),
-		s.Radius(20, 0, 0, 0), s.Background(colorMainBg), s.Overflow(s.Clip),
+		s.Grow(1), s.Height(s.Fill), s.Margin(2, 0, 0, 0),
+		s.Radius(16, 0, 0, 0), s.Background(colorMainBg), s.Overflow(s.Clip),
 	)).Children(func() {
 		ui.Show(func() bool { return l.page.Get() == pageHome }, l.homeView)
 		ui.Show(func() bool { return l.page.Get() == pageWorkspace }, l.workspaceView)
@@ -1310,14 +1410,16 @@ func openLab(args []string) error {
 		l.path.Set(args[0])
 	}
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "gofunc lab",
-			Width:     1360,
-			Height:    840,
-			MinWidth:  840,
-			MinHeight: 560,
-			StateKey:  "lab",
-			Content:   ui.View(l.view),
+		l.win = mygo.NewWindow(mygo.WindowOptions{
+			Title:          "gopprof",
+			TitleBarStyle:  mygo.TitleBarHidden,
+			TitleBarHeight: 36,
+			Width:          1360,
+			Height:         840,
+			MinWidth:       840,
+			MinHeight:      560,
+			StateKey:       "lab",
+			Content:        ui.View(l.view),
 		})
 	})
 	return mygo.App.Run()

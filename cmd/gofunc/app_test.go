@@ -129,14 +129,84 @@ func TestLabWindowSidebarAndHome(t *testing.T) {
 	if err := tt.Click("Challenges"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Open Repository runner") {
-		t.Fatalf("expected Challenges view: %q", tt.Texts())
+	for _, want := range []string{
+		"Practice with Go challenges",
+		"Fly.io",
+		"go-kata",
+		"Find an exercise",
+		"Echo",
+		"Build and validate locally",
+		"Open the Go and Maelstrom setup guide",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Challenges view: %q", want, tt.Texts())
+		}
+	}
+	// Source editor must hide in Challenges view so Challenges gets full width.
+	if tt.HasText("main.go") {
+		t.Fatalf("expected source editor to hide in Challenges view")
+	}
+
+	if err := tt.Click("Read the original challenge"); err != nil {
+		t.Fatal(err)
+	}
+	if urls := tt.OpenedURLs(); len(urls) == 0 || urls[0] != "https://fly.io/dist-sys/1/" {
+		t.Fatalf("expected original challenge URL to open, got %v", urls)
+	}
+
+	if err := tt.Click("Find an exercise"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("The Fail-Fast Data Aggregator") {
+		t.Fatalf("expected exercises in search dialog: %q", tt.Texts())
+	}
+	if err := tt.Click("Close exercise search"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tt.Click("go-kata"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"The Fail-Fast Data Aggregator",
+		"Work on the exercise",
+		"Local go-kata repository root",
+		"Prepare race check",
+		"Prepare test trace",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in go-kata Challenges view: %q", want, tt.Texts())
+		}
+	}
+	l.repoDir.Set(`D:\tmp\go-kata`)
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 500)
+	if err := tt.Click("Prepare race check"); err != nil {
+		t.Fatal(err)
+	}
+	if l.activeView.Peek() != viewRepository {
+		t.Fatalf("expected Prepare race check to open Repository view, got %q", l.activeView.Peek())
 	}
 	if err := tt.Click("Scratch experiment"); err != nil {
 		t.Fatal(err)
 	}
 	if l.page.Peek() != pageWorkspace || l.selectedLab.Peek() != "" {
 		t.Fatalf("expected scratch workspace, got page=%q lab=%q", l.page.Peek(), l.selectedLab.Peek())
+	}
+	if !tt.HasText("gopprof") {
+		t.Fatalf("expected custom titlebar title gopprof: %q", tt.Texts())
+	}
+	logoRect, ok := tt.Find("gopprof home")
+	if !ok || logoRect.X > 40 || logoRect.Y > 36 {
+		t.Fatalf("expected top-left logo in custom titlebar, got ok=%v rect=%+v", ok, logoRect)
+	}
+	if err := tt.Click("gopprof home"); err != nil {
+		t.Fatal(err)
+	}
+	if l.page.Peek() != pageHome {
+		t.Fatalf("expected clicking top-left logo to navigate Home, got %q", l.page.Peek())
+	}
+	if err := tt.Click("Scratch experiment"); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := tt.Click("Runner settings"); err != nil {
@@ -224,6 +294,58 @@ func TestLabWindowScratchExperimentControlsAndTabs(t *testing.T) {
 	}
 	if !tt.HasText("No execution captured") {
 		t.Fatalf("expected Timeline empty state: %q", tt.Texts())
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once outside a binding at %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("effects that read no signal: %v", e)
+	}
+}
+
+func TestLabWindowToolsTabAndEvidence(t *testing.T) {
+	l := newLabWindow()
+	tt := ui.NewTester(l.view, 1360, 840)
+
+	if err := tt.Click("Scratch experiment"); err != nil {
+		t.Fatal(err)
+	}
+	l.activeView.Set(viewTools)
+	l.setMode("tool")
+
+	for _, want := range []string{
+		"Go engineering tools",
+		"Repository directory · leave empty to use the editor",
+		"Package entry",
+		"Explicit go tool command · JSON argument array",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in Tools tab: %q", want, tt.Texts())
+		}
+	}
+
+	l.setMode("metrics")
+	l.report.Set(&experiment.Report{
+		Schema:  1,
+		Mode:    "metrics",
+		Command: []string{"go", "run", "."},
+		Output:  "metric run complete",
+		Artifacts: map[string][]byte{
+			"metrics.json": []byte(`[{"name":"/gc/cycles/total:gc-cycles","kind":"uint64","value":3,"description":"Count of completed GC cycles."}]`),
+		},
+	})
+
+	for _, want := range []string{
+		"Runtime metric snapshot · 1 metrics",
+		"/gc/cycles/total:gc-cycles",
+		"Executed command",
+		"Tool output",
+		"metric run complete",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in ToolEvidence: %q", want, tt.Texts())
+		}
 	}
 
 	if u := tt.Untracked(); len(u) > 0 {

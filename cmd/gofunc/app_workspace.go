@@ -15,15 +15,18 @@ func (l *labWindow) workspaceView() {
 		ui.Show(func() bool { return l.activeView.Get() != viewChallenges }, l.workspaceControlBar)
 		l.workspaceNotices()
 
-		// Main split workbench: code editor on left, observation views on right.
+		// Main split workbench: full-width observation pane for Challenges,
+		// split editor + observation pane otherwise.
 		ui.Box().Style(s.Of(
 			s.Grow(1), s.Width(s.Fill), s.MinHeight(240), s.Radius(10),
 			s.BorderWidth(1), s.BorderColor(colorCardBorder), s.Overflow(s.Clip),
 		)).Children(func() {
-			ui.SplitPercent(l.editorShare, l.sourcePane, l.observationPane).
-				Reset(58).
-				Limits(ui.SplitLimits{FirstMin: 240, SecondMin: 280}).
-				Style(s.Of(s.Width(s.Fill), s.Height(s.Fill)))
+			ui.Show(func() bool { return l.activeView.Get() == viewChallenges }, l.observationPane, func() {
+				ui.SplitPercent(l.editorShare, l.sourcePane, l.observationPane).
+					Reset(58).
+					Limits(ui.SplitLimits{FirstMin: 240, SecondMin: 280}).
+					Style(s.Of(s.Width(s.Fill), s.Height(s.Fill)))
+			})
 		})
 
 		ui.Show(func() bool { return l.activeView.Get() != viewChallenges }, l.consolePanel)
