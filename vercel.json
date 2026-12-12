@@ -37,13 +37,19 @@
       ],
       "destination": "https://gofunc.xyz/:path*",
       "permanent": true
+    },
+    {
+      "source": "/wt",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/favicon.ico",
+      "destination": "/landing/stovepipe-hat.svg",
+      "permanent": true
     }
   ],
   "rewrites": [
-    {
-      "source": "/wt",
-      "destination": "/index.html"
-    },
     {
       "source": "/inside",
       "destination": "/inside/index.html"
@@ -87,10 +93,6 @@
     {
       "source": "/challenges/:id",
       "destination": "/challenges/:id/index.html"
-    },
-    {
-      "source": "/lab/:view",
-      "destination": "/index.html"
     }
   ]
 }

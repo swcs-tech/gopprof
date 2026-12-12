@@ -71,14 +71,14 @@ export const pageCopy: Record<string, PageCopy> = {
   },
   '/local': {
     body: [
-      'Install the CLI with Homebrew on macOS or Linux using brew install atharvamhaske/tap/gofunc, or with Go using go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest. Go must be installed to compile workloads.',
+      'Install the CLI with Homebrew on macOS or Linux using brew install atharvamhaske/tap/gofunc, with Go using go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest, or without either using the install script: curl -fsSL https://raw.githubusercontent.com/atharvamhaske/gofunc/main/install.sh | sh. Go must be installed to compile workloads.',
       'Run gofunc tui for the terminal lab, gofunc lab worker-pool -mode trace for a capture, gofunc trace -dir /path/to/repo -- go test . for your own project, and gofunc attach localhost:6060 for a service that already serves net/http/pprof. Open any report with gofunc open, compare two with gofunc diff, or import it at gofunc.xyz/lab.',
       'gofunc mcp starts an MCP server on stdio, so Claude Code, Cursor and other assistants can run labs, capture traces and read short summaries of waits, stuck goroutines and profile hotspots.',
     ],
     faq: [
       [
         'How do I install gofunc?',
-        'brew install atharvamhaske/tap/gofunc, or go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest.',
+        'brew install atharvamhaske/tap/gofunc, go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest, or curl -fsSL https://raw.githubusercontent.com/atharvamhaske/gofunc/main/install.sh | sh.',
       ],
       [
         'How do I trace a Go service that hangs?',
