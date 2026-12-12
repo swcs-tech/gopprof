@@ -2,7 +2,7 @@
 
 > gofunc is a free, open source Go runtime laboratory and Golang visualizer. Capture a Go workload from the command line, then follow its goroutines, execution trace, heap growth, garbage collection, and pprof call stacks in the browser or the terminal. It helps developers learn Go concurrency and debug real programs.
 
-gofunc is MIT licensed and runs on macOS and Linux. Install it with `brew install atharvamhaske/tap/gofunc` or `go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest`. The hosted lab opens Go execution traces (`.trace`, `.out`) and pprof profiles (`.pprof`, `.prof`) in the browser without uploading them. `gofunc attach` captures a running service through net/http/pprof, and `gofunc mcp` is an MCP server for AI assistants.
+gofunc is MIT licensed and runs on macOS and Linux. It is the Go runtime lab at gofunc.xyz by Atharva Mhaske, not the unrelated Go libraries that are also named gofunc. Install it with `brew install atharvamhaske/tap/gofunc`, `go install github.com/atharvamhaske/gofunc/cmd/gofunc@latest`, or `curl -fsSL https://raw.githubusercontent.com/atharvamhaske/gofunc/main/install.sh | sh`. The hosted lab opens Go execution traces (`.trace`, `.out`) and pprof profiles (`.pprof`, `.prof`) in the browser without uploading them. `gofunc attach` captures a running service through net/http/pprof, and `gofunc mcp` is an MCP server for AI assistants.
 
 The full text of every page, the 46 labs with their answers, comparisons with go tool trace and gotraceui, and known limits are in [llms-full.txt](https://gofunc.xyz/llms-full.txt).
 

@@ -26,7 +26,9 @@ type Page = {
 };
 
 const site = 'https://gofunc.xyz';
-const indexedPaths = pagePaths.filter((path) => path !== '/footer');
+// The footer section page and the 404 page stay reachable but out of search results.
+const noindexPaths = new Set(['/footer', '/404']);
+const indexedPaths = pagePaths.filter((path) => !noindexPaths.has(path));
 const escapeHTML = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 const list = (items: string[]) => `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
@@ -272,6 +274,7 @@ function comparePage(comparison: Comparison): Page {
     `Choose ${comparison.rival} when: ${comparison.chooseRival.join(' ')}`,
     ...comparison.faq.map(([q, a]) => `Q: ${q}\nA: ${a}`),
   ].join('\n');
+  const lastmod = lastModified('web/src/compare-content.ts');
   const schema = [
     breadcrumbs(path, meta),
     {
@@ -280,17 +283,11 @@ function comparePage(comparison: Comparison): Page {
       description: meta.description,
       url: meta.url,
       inLanguage: 'en',
+      dateModified: lastmod,
       author: { '@id': `${site}/#author` },
     },
   ];
-  return {
-    path,
-    meta,
-    body: parts.join(''),
-    schema,
-    lastmod: lastModified('web/src/compare-content.ts'),
-    text,
-  };
+  return { path, meta, body: parts.join(''), schema, lastmod, text };
 }
 
 function allPages() {
@@ -312,7 +309,13 @@ function pageHTML(template: string, page: Page) {
   // Readers without JavaScript see the page copy; with JavaScript it stays hidden until React replaces it.
   const guard =
     "<script>document.documentElement.classList.add('js')</script><style>.js #root>main{display:none}</style>";
-  return template
+  const head = noindexPaths.has(page.path)
+    ? template.replace(
+        '<link rel="canonical" href="__PAGE_URL__">',
+        '<meta name="robots" content="noindex, follow">',
+      )
+    : template;
+  return head
     .replaceAll('__PAGE_TITLE__', escapeHTML(title))
     .replaceAll('__PAGE_DESCRIPTION__', escapeHTML(description))
     .replaceAll('__PAGE_URL__', escapeHTML(url))
@@ -393,7 +396,7 @@ function routePages(): Plugin {
           source: pageHTML(template, toolPage('/404')),
         });
         const urls = pages
-          .filter((page) => page.path !== '/footer')
+          .filter((page) => !noindexPaths.has(page.path))
           .map(
             (page) =>
               `  <url><loc>${page.meta.url}</loc>${page.lastmod ? `<lastmod>${page.lastmod}</lastmod>` : ''}</url>`,
