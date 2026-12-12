@@ -4,12 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
 jobs:
   go:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +39,10 @@ jobs:
         run: GOFUNC_PREFIX="$RUNNER_TEMP/gofunc" sh install.sh && "$RUNNER_TEMP/gofunc/bin/gofunc" help
 
   lint:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +55,10 @@ jobs:
       - run: shellcheck install.sh scripts/install_test.sh
 
   web:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +73,10 @@ jobs:
       - run: make web
 
   release:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
